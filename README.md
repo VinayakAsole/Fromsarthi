@@ -41,8 +41,11 @@
 
 ## Download & Install Application
 
+### Live App (Web & Installable Android/iOS PWA)
+- **Open Live App**: **[https://fromsarthi-production.up.railway.app](https://fromsarthi-production.up.railway.app/)**
+
 ### Option 1: Install as an App on Android / iOS / Desktop (PWA)
-1. Open your deployed HTTPS FormSarthi URL (for example on Render, Railway, or Fly.io) in **Chrome** (Android/Desktop) or **Safari** (iOS).
+1. Open **[https://fromsarthi-production.up.railway.app](https://fromsarthi-production.up.railway.app/)** in **Chrome** (Android/Desktop) or **Safari** (iOS).
 2. Tap **Install App** inside FormSarthi (or Chrome's **Add to Home screen / Install app**).
 3. FormSarthi installs as a standalone app (`display: standalone` via [manifest.webmanifest](public/manifest.webmanifest) and [sw.js](public/sw.js)) with **no browser URL bar** and offline support for Vault, Resizer, Converter, and local Q&A.
 

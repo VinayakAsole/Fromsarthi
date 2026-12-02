@@ -23,7 +23,9 @@ import {
   generateMasterVaultKey,
   generateRandomBase64,
   generateRecoveryCode,
+  normalizeWebAuthnPrfExtensions,
   parseAndVerifyEncryptedBackup,
+  prfValueToArrayBuffer,
   rowToSyncPayload,
   serializeEncryptedBackup,
   syncPayloadToRow,
@@ -254,7 +256,20 @@ test('vaultCrypto encrypts documents with AES-256-GCM and rejects wrong password
   const wrappedByRecovery = await wrapMasterVaultKey(unwrappedA, recKek)
   const unwrappedByRecovery = await unwrapMasterVaultKey(wrappedByRecovery, recKek)
   const syncItem = rowToSyncPayload(encryptedRow)
-  const rebuiltRow = syncPayloadToRow(syncItem, 'usr_alice_phone2')
-  const decryptedSynced = await decryptDocumentRecord(rebuiltRow, unwrappedByRecovery)
+  const syncedRow = syncPayloadToRow(syncItem, 'usr_alice_phone2')
+  const decryptedSynced = await decryptDocumentRecord(syncedRow, unwrappedByRecovery)
   assert.equal(decryptedSynced.extractedFields.aadhaar_no, '9999-8888-7777')
+
+  // WebAuthn PRF extension base64url string -> Uint8Array / ArrayBuffer normalization
+  const saltB64u = Buffer.from('FormSarthiVaultKeyV1').toString('base64url')
+  const normalizedOpts = normalizeWebAuthnPrfExtensions({
+    challenge: 'abc',
+    extensions: { prf: { eval: { first: saltB64u } } },
+  })
+  const firstVal = (normalizedOpts.extensions as { prf: { eval: { first: Uint8Array } } }).prf.eval.first
+  assert.ok(firstVal instanceof Uint8Array)
+  assert.equal(new TextDecoder().decode(firstVal), 'FormSarthiVaultKeyV1')
+  const roundtripBuf = prfValueToArrayBuffer(firstVal)
+  assert.ok(roundtripBuf instanceof ArrayBuffer)
+  assert.equal(new TextDecoder().decode(roundtripBuf), 'FormSarthiVaultKeyV1')
 })

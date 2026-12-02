@@ -28,6 +28,71 @@ function fromBase64(b64: string): Uint8Array {
   return bytes
 }
 
+export function base64UrlToUint8Array(b64u: string): Uint8Array<ArrayBuffer> {
+  const std = b64u.replace(/-/g, '+').replace(/_/g, '/')
+  const pad = std.length % 4 === 0 ? '' : '='.repeat(4 - (std.length % 4))
+  const decoded = fromBase64(std + pad)
+  const out = new Uint8Array(new ArrayBuffer(decoded.length))
+  out.set(decoded)
+  return out
+}
+
+export function normalizeWebAuthnPrfExtensions<
+  T extends { extensions?: Record<string, unknown> },
+>(options: T): T {
+  const prf = options?.extensions?.prf as
+    | {
+        eval?: { first?: unknown; second?: unknown }
+        evalByCredential?: Record<string, { first?: unknown; second?: unknown }>
+      }
+    | undefined
+  if (!prf) return options
+
+  const convertVals = (v?: { first?: unknown; second?: unknown }) => {
+    if (!v) return v
+    return {
+      ...v,
+      ...(typeof v.first === 'string'
+        ? { first: base64UrlToUint8Array(v.first) }
+        : {}),
+      ...(typeof v.second === 'string'
+        ? { second: base64UrlToUint8Array(v.second) }
+        : {}),
+    }
+  }
+
+  const nextEvalByCred = prf.evalByCredential
+    ? Object.fromEntries(
+        Object.entries(prf.evalByCredential).map(([k, v]) => [k, convertVals(v)])
+      )
+    : undefined
+
+  return {
+    ...options,
+    extensions: {
+      ...options.extensions,
+      prf: {
+        ...prf,
+        ...(prf.eval ? { eval: convertVals(prf.eval) } : {}),
+        ...(nextEvalByCred ? { evalByCredential: nextEvalByCred } : {}),
+      },
+    },
+  }
+}
+
+export function prfValueToArrayBuffer(
+  val: ArrayBuffer | ArrayBufferView | string
+): ArrayBuffer {
+  if (val instanceof ArrayBuffer) return val
+  if (ArrayBuffer.isView(val)) {
+    return val.buffer.slice(
+      val.byteOffset,
+      val.byteOffset + val.byteLength
+    ) as ArrayBuffer
+  }
+  return base64UrlToUint8Array(String(val)).buffer
+}
+
 export function generateRandomBase64(byteLength = 16): string {
   const bytes = new Uint8Array(byteLength)
   crypto.getRandomValues(bytes)

@@ -11,6 +11,8 @@ import {
   generateRandomBase64,
   generateRecoveryCode,
   importRawWrapKek,
+  normalizeWebAuthnPrfExtensions,
+  prfValueToArrayBuffer,
   rowToSyncPayload,
   syncPayloadToRow,
   unwrapMasterVaultKey,
@@ -192,14 +194,7 @@ export async function registerBiometricPasskey(
       )?.prf?.results?.first
 
       if (prfOut) {
-        const buf: ArrayBuffer =
-          prfOut instanceof ArrayBuffer
-            ? prfOut
-            : (prfOut.buffer.slice(
-                prfOut.byteOffset,
-                prfOut.byteOffset + prfOut.byteLength
-              ) as ArrayBuffer)
-        const prfKek = await derivePrfKek(buf)
+        const prfKek = await derivePrfKek(prfValueToArrayBuffer(prfOut))
         const prfWrapped = await wrapMasterVaultKey(vaultKey, prfKek)
         const upgraded = await apiJson<{ user: AuthUser }>(
           '/api/webauthn/credentials/upgrade-prf',
@@ -236,7 +231,21 @@ export async function loginOrUnlockWithBiometric(
     body: JSON.stringify({ username }),
   })
 
-  const authResp = await startAuthentication({ optionsJSON: options })
+  const normalizedOptions = normalizeWebAuthnPrfExtensions(options)
+  let authResp
+  try {
+    authResp = await startAuthentication({ optionsJSON: normalizedOptions })
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === 'NotAllowedError' || /not allowed|timed out|cancel/i.test(err.message))
+    ) {
+      throw new Error(
+        'Biometric prompt was cancelled or no passkey for this account exists on this device. Sign in with your Password and enroll this device in Settings → Add biometric.'
+      )
+    }
+    throw err
+  }
 
   const verified = await apiJson<{
     user: AuthUser
@@ -252,17 +261,13 @@ export async function loginOrUnlockWithBiometric(
   if (verified.prfEnabled) {
     const prfFirst = (
       authResp.clientExtensionResults as
-        | { prf?: { results?: { first?: ArrayBuffer | string } } }
+        | { prf?: { results?: { first?: ArrayBuffer | ArrayBufferView | string } } }
         | undefined
     )?.prf?.results?.first
     if (!prfFirst) {
       throw new Error('Authenticator did not return PRF biometric key.')
     }
-    const buf =
-      prfFirst instanceof ArrayBuffer
-        ? prfFirst
-        : Uint8Array.from(atob(String(prfFirst)), (c) => c.charCodeAt(0)).buffer
-    kek = await derivePrfKek(buf)
+    kek = await derivePrfKek(prfValueToArrayBuffer(prfFirst))
   } else {
     if (!verified.bioWrapSecret) {
       throw new Error('Server did not release biometric wrap key.')
