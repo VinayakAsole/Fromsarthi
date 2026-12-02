@@ -86,6 +86,7 @@ export function App() {
   const [topBarHidden, setTopBarHidden] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [lockConfirmOpen, setLockConfirmOpen] = useState(false)
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null)
 
@@ -496,7 +497,7 @@ export function App() {
             onOpenNotifications={() => setNotifOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenTutorial={() => setShowOnboarding(true)}
-            onLockVault={lockVault}
+            onLockVault={() => setLockConfirmOpen(true)}
             canInstallPwa={Boolean(installPrompt)}
             onInstallPwa={() => void handleInstallPwa()}
             username={user.username}
@@ -586,7 +587,7 @@ export function App() {
               saveRememberedProfile(updatedUser)
               setUser(updatedUser)
             }}
-            onLockVault={lockVault}
+            onLockVault={() => setLockConfirmOpen(true)}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
             onSyncNow={syncEncryptedVault}
@@ -595,6 +596,56 @@ export function App() {
             onImportBackup={importEncryptedBackup}
             onClearVault={clearEncryptedVault}
           />
+
+          {lockConfirmOpen && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+              <div
+                className="w-full max-w-sm rounded-2xl border p-5 flex flex-col gap-4"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <div>
+                  <h2 className="text-base font-medium">Lock Vault now?</h2>
+                  <p
+                    className="text-xs mt-1.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Your unlocked documents will be cleared from memory. You can
+                    unlock again using your biometric passkey or password.
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLockConfirmOpen(false)}
+                    className="h-9 px-4 rounded-full text-xs border hover:bg-[var(--bg-raised)]"
+                    style={{
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLockConfirmOpen(false)
+                      lockVault()
+                    }}
+                    className="h-9 px-4 rounded-full text-xs font-medium"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    Lock Vault
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>

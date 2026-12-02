@@ -68,6 +68,7 @@ const translations: Record<string, Record<Lang, string>> = {
     hi: 'JPG, PNG और PDF सपोर्ट करता है। फ़ाइलें ब्राउज़र में रहती हैं और एक्सपायरी ऑटो-चेक होती है।',
   },
   'vault.all': { en: 'All', mr: 'सर्व', hi: 'सभी' },
+  'vault.view': { en: 'View', mr: 'पहा', hi: 'देखें' },
   'vault.open_resizer': { en: 'Open in Resizer', mr: 'रिसाइझरमध्ये उघडा', hi: 'रिसाइज़र में खोलें' },
   'vault.export_locked': { en: 'Export locked', mr: 'एक्सपोर्ट लॉक', hi: 'एक्सपोर्ट लॉक' },
   'vault.verify_edit': { en: 'Verify / edit', mr: 'तपासा / संपादन', hi: 'जाँचें / संपादित करें' },

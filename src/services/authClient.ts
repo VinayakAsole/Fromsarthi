@@ -198,9 +198,18 @@ export async function unlockActiveSessionWithPassword(
   return unwrapMasterVaultKey(data.wrappedMvkPassword, kek)
 }
 
+export function getNextFingerLabel(
+  biometrics: BiometricCredentialInfo[] = []
+): string {
+  const used = new Set(biometrics.map((b) => b.label.trim().toLowerCase()))
+  let n = 1
+  while (used.has(`finger${n}`)) n += 1
+  return `finger${n}`
+}
+
 export async function registerBiometricPasskey(
   vaultKey: CryptoKey,
-  label = 'This device (Fingerprint / Face)'
+  label = 'finger1'
 ): Promise<AuthUser> {
   if (!browserSupportsWebAuthn()) {
     throw new Error('This browser does not support WebAuthn biometric passkeys.')

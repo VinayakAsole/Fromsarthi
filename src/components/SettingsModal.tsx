@@ -21,6 +21,7 @@ import { LANG_OPTIONS, type Lang } from '../i18n/translations'
 import {
   changeAccountPassword,
   deleteServerAccount,
+  getNextFingerLabel,
   isBiometricSupported,
   registerBiometricPasskey,
   removeBiometricPasskey,
@@ -103,9 +104,12 @@ export function SettingsModal({
     setBioBusy(true)
     setBioMsg('')
     try {
-      const updated = await registerBiometricPasskey(vaultKey)
+      const updated = await registerBiometricPasskey(
+        vaultKey,
+        getNextFingerLabel(user.biometrics)
+      )
       onUpdateUser(updated)
-      setBioMsg('Biometric passkey added for this device.')
+      setBioMsg('Biometric passkey added.')
     } catch (err) {
       setBioMsg(err instanceof Error ? err.message : 'Biometric setup failed')
     } finally {
@@ -209,7 +213,13 @@ export function SettingsModal({
                 </button>
               </div>
 
-              {user.biometrics.map((b) => (
+              {user.biometrics.map((b, idx) => {
+                const displayLabel =
+                  b.label === 'This device (Fingerprint / Face)' ||
+                  b.label === 'Biometric passkey'
+                    ? `finger${idx + 1}`
+                    : b.label
+                return (
                 <div
                   key={b.id}
                   className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg border"
@@ -218,9 +228,7 @@ export function SettingsModal({
                     borderColor: 'var(--border-hairline)',
                   }}
                 >
-                  <span className="truncate">
-                    {b.label} {b.prfEnabled ? '(Hardware PRF)' : ''}
-                  </span>
+                  <span className="truncate">{displayLabel}</span>
                   <button
                     type="button"
                     disabled={bioBusy}
@@ -246,7 +254,8 @@ export function SettingsModal({
                     Remove
                   </button>
                 </div>
-              ))}
+                )
+              })}
 
               {bioMsg && (
                 <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>

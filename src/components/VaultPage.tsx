@@ -1,9 +1,13 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Crop,
+  Download,
+  Eye,
   FileText,
   FolderArchive,
   GraduationCap,
@@ -15,12 +19,21 @@ import {
   Trash2,
   Upload,
   UserSquare2,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { CATEGORY_MAP } from '../data/presets'
 import { useBlobUrl } from '../hooks/useBlobUrl'
 import { useTranslation } from '../i18n/I18nContext'
-import { evaluateValidity, formatIsoToIndian } from '../services/validityChecker'
+import { renderPdfPageToBlob } from '../services/pdfPageRenderer'
+import {
+  evaluateValidity,
+  formatIsoToIndian,
+  isBlockedForExport,
+} from '../services/validityChecker'
 import type { DocumentCategory, DocumentGroup, DocumentRecord } from '../types'
+import { triggerBlobDownload } from '../utils/download'
 import type { AppNotification } from './NotificationCenter'
 import { StatusBadge } from './StatusBadge'
 import { VerificationModal } from './VerificationModal'
@@ -87,6 +100,249 @@ function BlobThumb({
   return <img src={url} alt={alt} className="w-full h-full object-cover" />
 }
 
+function DocumentViewerModal({
+  doc,
+  referenceDate,
+  onClose,
+}: {
+  doc: DocumentRecord
+  referenceDate: Date
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const isPdf = doc.mimeType === 'application/pdf'
+  const imgUrl = useBlobUrl(doc.originalFileBlob, doc.mimeType)
+  const [pdfPage, setPdfPage] = useState(1)
+  const [pdfPages, setPdfPages] = useState(1)
+  const [pdfRender, setPdfRender] = useState<{
+    key: string
+    url: string | null
+  }>({ key: '', url: null })
+  const [zoom, setZoom] = useState(100)
+  const currentPdfKey = `${doc.id}:${pdfPage}`
+  const pdfLoading = isPdf && pdfRender.key !== currentPdfKey
+
+  useEffect(() => {
+    if (!isPdf) return
+    let cancelled = false
+    let activeUrl: string | null = null
+
+    renderPdfPageToBlob(doc.originalFileBlob, pdfPage, 2)
+      .then((rendered) => {
+        if (cancelled) return
+        setPdfPages(rendered.numPages)
+        activeUrl = URL.createObjectURL(rendered.imageBlob)
+        setPdfRender({ key: currentPdfKey, url: activeUrl })
+      })
+      .catch(() => {
+        if (!cancelled) setPdfRender({ key: currentPdfKey, url: null })
+      })
+
+    return () => {
+      cancelled = true
+      if (activeUrl) URL.revokeObjectURL(activeUrl)
+    }
+  }, [doc, isPdf, pdfPage, currentPdfKey])
+
+  const previewUrl = isPdf ? pdfRender.url : imgUrl
+  const evalResult = evaluateValidity(doc, referenceDate)
+  const blocked = isBlockedForExport(evalResult.status)
+  const catMeta = CATEGORY_MAP[doc.category]
+  const filledFields = Object.entries(doc.extractedFields).filter(
+    ([, v]) => v.trim() !== ''
+  )
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5">
+      <div
+        className="w-full max-w-4xl max-h-[92vh] rounded-[24px] border flex flex-col overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        <div
+          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base sm:text-lg font-medium truncate">
+                {doc.title}
+              </h2>
+              <StatusBadge status={evalResult.status} />
+            </div>
+            <div
+              className="text-xs mt-0.5 flex flex-wrap items-center gap-x-2"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span>{doc.customCategory || catMeta?.label || doc.category}</span>
+              <span>•</span>
+              <span>{doc.originalSizeKB.toFixed(1)} KB</span>
+              {doc.issueDate && (
+                <>
+                  <span>•</span>
+                  <span>
+                    {t('vault.issued')} {formatIsoToIndian(doc.issueDate)}
+                  </span>
+                </>
+              )}
+              {doc.hasExpiry && doc.expiryDate && (
+                <>
+                  <span>•</span>
+                  <span style={{ color: blocked ? 'var(--expired)' : undefined }}>
+                    {t('vault.valid_up_to')} {formatIsoToIndian(doc.expiryDate)}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(50, z - 25))}
+              className="h-8 w-8 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-raised)]"
+              style={{ borderColor: 'var(--border-hairline)' }}
+              aria-label="Zoom out"
+              title="Zoom out"
+            >
+              <ZoomOut size={15} strokeWidth={1.65} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(100)}
+              className="h-8 px-2 rounded-lg border text-xs font-mono-tabular hover:bg-[var(--bg-raised)]"
+              style={{ borderColor: 'var(--border-hairline)' }}
+              title="Reset zoom"
+            >
+              {zoom}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(250, z + 25))}
+              className="h-8 w-8 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-raised)]"
+              style={{ borderColor: 'var(--border-hairline)' }}
+              aria-label="Zoom in"
+              title="Zoom in"
+            >
+              <ZoomIn size={15} strokeWidth={1.65} />
+            </button>
+            {!blocked && (
+              <button
+                type="button"
+                onClick={() =>
+                  triggerBlobDownload(doc.originalFileBlob, doc.fileName)
+                }
+                className="h-8 px-3 rounded-lg border text-xs font-medium hidden sm:inline-flex items-center gap-1.5 hover:bg-[var(--bg-raised)]"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <Download size={14} strokeWidth={1.65} />
+                Download
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-raised)]"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Close document preview"
+            >
+              <X size={18} strokeWidth={1.65} />
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="flex-1 overflow-auto p-4 flex items-center justify-center min-h-[280px]"
+          style={{ backgroundColor: 'var(--bg-page)' }}
+        >
+          {pdfLoading ? (
+            <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              Rendering PDF page...
+            </div>
+          ) : previewUrl ? (
+            <img
+              src={previewUrl}
+              alt={doc.title}
+              className="rounded-xl shadow-sm bg-white transition-[width] duration-150"
+              style={{
+                width: zoom === 100 ? 'auto' : `${zoom}%`,
+                maxWidth: zoom === 100 ? '100%' : 'none',
+                maxHeight: zoom === 100 ? '65vh' : 'none',
+                objectFit: 'contain',
+              }}
+            />
+          ) : (
+            <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              Preview unavailable for this file.
+            </div>
+          )}
+        </div>
+
+        {(isPdf && pdfPages > 1) || filledFields.length > 0 ? (
+          <div
+            className="px-5 py-3 border-t flex flex-col gap-2.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            {isPdf && pdfPages > 1 && (
+              <div className="flex items-center justify-center gap-3 text-xs">
+                <button
+                  type="button"
+                  disabled={pdfPage <= 1}
+                  onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  <ChevronLeft size={14} />
+                  Prev
+                </button>
+                <span className="font-mono-tabular">
+                  Page {pdfPage} / {pdfPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={pdfPage >= pdfPages}
+                  onClick={() => setPdfPage((p) => Math.min(pdfPages, p + 1))}
+                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  Next
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+
+            {filledFields.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {filledFields.map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="px-2.5 py-1.5 rounded-lg border truncate"
+                    style={{
+                      backgroundColor: 'var(--bg-page)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                    title={`${k}: ${v}`}
+                  >
+                    <div
+                      className="text-[10px] uppercase tracking-wider truncate"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {k.replace(/_/g, ' ')}
+                    </div>
+                    <div className="font-medium truncate">{v}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 const CATEGORY_CARDS: {
   id: DocumentGroup | 'all'
   bg: string
@@ -114,6 +370,7 @@ export function VaultPage({
   const [groupFilter, setGroupFilter] = useState<DocumentGroup | 'all'>('all')
   const [loadingSamples, setLoadingSamples] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [viewingDoc, setViewingDoc] = useState<DocumentRecord | null>(null)
   const [draftRecord, setDraftRecord] = useState<
     | (Partial<DocumentRecord> & {
         originalFileBlob: Blob
@@ -574,20 +831,24 @@ export function VaultPage({
                 }}
               >
                 <div className="flex items-start gap-3.5">
-                  {/* Preview Thumb */}
-                  <div
-                    className="w-16 h-16 rounded-2xl border shrink-0 overflow-hidden flex items-center justify-center"
+                  {/* Preview Thumb (click to View) */}
+                  <button
+                    type="button"
+                    onClick={() => setViewingDoc(doc)}
+                    className="w-16 h-16 rounded-2xl border shrink-0 overflow-hidden flex items-center justify-center hover:opacity-90 transition-opacity"
                     style={{
                       backgroundColor: 'var(--bg-raised)',
                       borderColor: 'var(--border-hairline)',
                     }}
+                    title={`${t('vault.view')}: ${doc.title}`}
+                    aria-label={`${t('vault.view')}: ${doc.title}`}
                   >
                     <BlobThumb
                       blob={doc.originalFileBlob}
                       mimeType={doc.mimeType}
                       alt={doc.title}
                     />
-                  </div>
+                  </button>
 
                   {/* Document Title, Validation & Meta */}
                   <div className="flex-1 min-w-0">
@@ -630,7 +891,20 @@ export function VaultPage({
 
                 {/* Actions */}
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewingDoc(doc)}
+                      className="h-8 px-3.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-raised)]"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <Eye size={14} strokeWidth={1.5} />
+                      {t('vault.view')}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => onOpenInResizer(doc.id)}
@@ -711,6 +985,14 @@ export function VaultPage({
             )
           })}
         </div>
+      )}
+
+      {viewingDoc && (
+        <DocumentViewerModal
+          doc={viewingDoc}
+          referenceDate={referenceDate}
+          onClose={() => setViewingDoc(null)}
+        />
       )}
 
       {draftRecord && (

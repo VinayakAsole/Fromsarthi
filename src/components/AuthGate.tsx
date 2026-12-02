@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint, KeyRound, Lock, LogOut, ShieldCheck, UserPlus } from 'lucide-react'
 import {
   clearRememberedProfile,
+  getNextFingerLabel,
   hasDeviceBiometric,
   isBiometricSupported,
   loginOrUnlockWithBiometric,
@@ -162,7 +163,10 @@ export function AuthGate({
     setError('')
     setBusy(true)
     try {
-      const updatedUser = await registerBiometricPasskey(pendingSession.vaultKey)
+      const updatedUser = await registerBiometricPasskey(
+        pendingSession.vaultKey,
+        getNextFingerLabel(pendingSession.user.biometrics)
+      )
       if (!skippedEnrollRef.current) {
         finishAuth({ user: updatedUser, vaultKey: pendingSession.vaultKey })
       }
