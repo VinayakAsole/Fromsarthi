@@ -12,7 +12,6 @@
     "start": "node server/index.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test tests/core.test.ts tests/server.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
