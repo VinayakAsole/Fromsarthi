@@ -79,16 +79,6 @@ const translations: Record<string, Record<Lang, string>> = {
   'vault.doc_plural': { en: 'docs', mr: 'फायली', hi: 'दस्तावेज़' },
   'vault.issued': { en: 'Issued', mr: 'जारी', hi: 'जारी' },
   'vault.valid_up_to': { en: 'Valid up to', mr: 'वैधता', hi: 'वैधता' },
-  'vault.expired_banner': {
-    en: 'Expired documents are blocked from portal export and copy',
-    mr: 'मुदत संपलेले दस्तऐवज पोर्टल एक्सपोर्ट आणि कॉपीसाठी ब्लॉक आहेत',
-    hi: 'एक्सपायर्ड दस्तावेज़ पोर्टल एक्सपोर्ट और कॉपी से ब्लॉक हैं',
-  },
-  'vault.expiring_banner': {
-    en: 'Time-sensitive documents need renewal soon',
-    mr: 'मुदत-संवेदनशील दस्तऐवजांचे लवकर नूतनीकरण करा',
-    hi: 'समय-संवेदनशील दस्तावेज़ों का जल्द नवीनीकरण करें',
-  },
 
   // Verification Modal
   'verify.title': { en: 'Verify document details', mr: 'दस्तऐवज तपशील तपासा', hi: 'दस्तावेज़ विवरण सत्यापित करें' },
@@ -236,8 +226,6 @@ const translations: Record<string, Record<Lang, string>> = {
     mr: 'फक्त तुमचे एनक्रिप्टेड दस्तऐवज काढा',
     hi: 'केवल अपने एन्क्रिप्टेड दस्तावेज़ हटाएँ',
   },
-  'settings.vault_data_hint': { en: 'Remove all documents from IndexedDB', mr: 'IndexedDB मधून सर्व दस्तऐवज काढा', hi: 'IndexedDB से सभी दस्तावेज़ हटाएँ' },
-  'settings.save': { en: 'Save changes', mr: 'बदल सेव करा', hi: 'बदलाव सेव करें' },
 
   // Status
   'status.valid': { en: 'Valid', mr: 'वैध', hi: 'वैध' },

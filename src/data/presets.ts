@@ -216,13 +216,6 @@ export const CATEGORY_MAP: Record<DocumentCategory, CategoryMeta> = Object.fromE
   DOCUMENT_CATEGORIES.map((c) => [c.id, c])
 ) as Record<DocumentCategory, CategoryMeta>
 
-export const GROUP_LABELS: Record<CategoryMeta['group'], string> = {
-  identity_banking: 'Identity & banking',
-  education: 'Education',
-  eligibility_reservation: 'Eligibility & reservation',
-  biometrics: 'Biometrics',
-}
-
 export const RESIZER_PRESETS: ResizerPreset[] = [
   {
     id: 'mpsc_photo',

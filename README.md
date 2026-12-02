@@ -1,32 +1,30 @@
-# React + TypeScript + Vite
+# FormSarthi — Exam & Scholarship Document Assistant
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Zero-knowledge encrypted document vault, precision KB/pixel resizer (images & multi-page PDFs), local file converter, and multilingual (English, मराठी, हिंदी) voice/text Form Q&A assistant.
 
-Currently, two official plugins are available:
+## Key Capabilities
+- **Encrypted Vault & Cloud Sync**: Client-side **AES-256-GCM** encryption per user (`MVK` wrapped with password PBKDF2, WebAuthn biometrics, or offline Recovery Key), local IndexedDB isolation, and end-to-end encrypted Phone ↔ Web sync (`/api/vault/sync`) plus portable `.fsbackup` export/restore.
+- **Precision Resizer Studio**: Crop images and multi-page PDFs to portal presets (MPSC, SSC/IBPS, MahaDBT, NSP, or Custom px/cm) and solve exact Min–Max KB ranges locally.
+- **Universal File Converter**: Convert PDF ↔ JPG/PNG/WebP/TXT, merge PDFs, Images → PDF, JSON ↔ CSV, Markdown → HTML, HTML → TXT, SVG → PNG, ICO, and Unicode/Devanagari Text → PDF in the browser.
+- **Form Q&A Assistant**: Local & Gemini-backed field extraction and lookup with 1-click copy and expired-document guardrails.
+- **Installable PWA**: Standalone Android/iOS/desktop app support via `manifest.webmanifest` and offline-capable service worker (`sw.js`).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Local Development
+Requires **Node.js >= 24.0.0** (uses built-in `node:sqlite`).
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+cp .env.example .env.local   # set GEMINI_API_KEY
+npm run dev:server           # backend API on http://127.0.0.1:8787
+npm run dev                  # Vite dev server on http://localhost:5173
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Verification & Production
+```bash
+npm run lint                 # oxlint
+npm test                     # unit + backend isolation tests
+npm run build                # TypeScript check + Vite bundle (dist/)
+npm start                    # serves dist/ + /api/* on PORT (default 8787)
+```
+
+Production environment variables: `NODE_ENV=production`, `HOST=0.0.0.0`, `DATA_DIR=/var/data/formsarthi`, `PUBLIC_ORIGIN=https://<your-domain>`, `SERVER_WRAP_SECRET`, `GEMINI_API_KEY`, `TRUST_PROXY=1`.
