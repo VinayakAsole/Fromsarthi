@@ -18,7 +18,7 @@ const PORT = Number(process.env.PORT || 8787)
 const HOST =
   process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1')
 const AI_DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 100)
-const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7 // 7 days
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 90 // 90 days (sliding)
 const CHALLENGE_TTL_MS = 1000 * 60 * 2 // 2 minutes
 const COOKIE_NAME = 'fs_sid'
 const MAX_BODY_BYTES = 12 * 1024 * 1024 // 12 MB for base64 document extraction
@@ -174,7 +174,7 @@ function checkAndIncrementAiQuota(userId) {
 function createSessionCookieHeader(token, maxAgeSec) {
   return `${COOKIE_NAME}=${encodeURIComponent(
     token
-  )}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}${isHttpsProduction() ? '; Secure' : ''}`
+  )}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${isHttpsProduction() ? '; Secure' : ''}`
 }
 
 function issueSession(res, userId) {
@@ -187,6 +187,21 @@ function issueSession(res, userId) {
     expiresAt
   )
   res.setHeader('Set-Cookie', createSessionCookieHeader(rawToken, Math.floor(SESSION_TTL_MS / 1000)))
+}
+
+function maybeRefreshSession(req, res, authUser) {
+  const cookies = parseCookies(req)
+  const rawToken = cookies[COOKIE_NAME]
+  if (!rawToken || !authUser) return
+  const renewThresholdMs = SESSION_TTL_MS - 1000 * 60 * 60 * 24 // Refresh at most once per day
+  if (authUser.sessionExpiresAt - Date.now() < renewThresholdMs) {
+    const newExpiresAt = Date.now() + SESSION_TTL_MS
+    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(
+      newExpiresAt,
+      authUser.tokenHash
+    )
+    res.setHeader('Set-Cookie', createSessionCookieHeader(rawToken, Math.floor(SESSION_TTL_MS / 1000)))
+  }
 }
 
 function getAuthenticatedUser(req) {
@@ -207,7 +222,7 @@ function getAuthenticatedUser(req) {
       'SELECT id, username, display_name, vault_salt, wrapped_mvk_password, recovery_hash, created_at FROM users WHERE id = ?'
     )
     .get(session.user_id)
-  return user ? { ...user, tokenHash } : null
+  return user ? { ...user, tokenHash, sessionExpiresAt: session.expires_at } : null
 }
 
 function getRpContext(req) {
@@ -548,6 +563,7 @@ export const server = http.createServer(async (req, res) => {
       if (!user) {
         return sendJson(res, 401, { error: 'Not authenticated' })
       }
+      maybeRefreshSession(req, res, user)
       return sendJson(res, 200, { user: serializeUserPublic(user) })
     }
 

@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint, KeyRound, Lock, LogOut, ShieldCheck, UserPlus } from 'lucide-react'
 import {
+  clearRememberedProfile,
+  hasDeviceBiometric,
   isBiometricSupported,
   loginOrUnlockWithBiometric,
   loginWithPassword,
@@ -8,6 +10,7 @@ import {
   recoverPasswordWithKey,
   registerAccount,
   registerBiometricPasskey,
+  saveRememberedProfile,
   unlockActiveSessionWithPassword,
   type AuthSessionResult,
   type AuthUser,
@@ -33,21 +36,30 @@ export function AuthGate({
   const [recoveryCode, setRecoveryCode] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPasswordFallback, setShowPasswordFallback] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  // Post-registration biometric enrollment prompt
+  // Post-registration / post-login biometric enrollment prompt
   const [pendingSession, setPendingSession] = useState<AuthSessionResult | null>(
     null
   )
   const skippedEnrollRef = useRef(false)
+  const autoPromptedRef = useRef(false)
 
   const bioSupported = isBiometricSupported()
+  const canBiometricOnlyUnlock = Boolean(
+    lockedUser && bioSupported && lockedUser.hasBiometric
+  )
+  const showPasswordForm = !canBiometricOnlyUnlock || showPasswordFallback
 
-  const finishAuth = (session: AuthSessionResult) => {
-    localStorage.setItem('formsarthi_last_user', session.user.username)
-    onAuthenticated(session)
-  }
+  const finishAuth = useCallback(
+    (session: AuthSessionResult) => {
+      saveRememberedProfile(session.user)
+      onAuthenticated(session)
+    },
+    [onAuthenticated]
+  )
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -56,10 +68,19 @@ export function AuthGate({
     try {
       if (lockedUser) {
         const vaultKey = await unlockActiveSessionWithPassword(password)
-        finishAuth({ user: lockedUser, vaultKey })
+        const session = { user: lockedUser, vaultKey }
+        if (bioSupported && !hasDeviceBiometric(lockedUser.id)) {
+          setPendingSession(session)
+        } else {
+          finishAuth(session)
+        }
       } else if (mode === 'login') {
         const session = await loginWithPassword({ username, password })
-        finishAuth(session)
+        if (bioSupported && !hasDeviceBiometric(session.user.id)) {
+          setPendingSession(session)
+        } else {
+          finishAuth(session)
+        }
       } else if (mode === 'recover') {
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match.')
@@ -92,22 +113,48 @@ export function AuthGate({
     }
   }
 
-  const handleBiometric = async () => {
-    setError('')
-    setBusy(true)
-    try {
-      const targetUser = lockedUser?.username || username.trim()
-      if (!targetUser) {
-        throw new Error('Enter your username first to use biometric sign-in.')
+  const handleBiometric = useCallback(
+    async (opts?: { auto?: boolean }) => {
+      setError('')
+      setBusy(true)
+      try {
+        const targetUser = lockedUser?.username || username.trim()
+        if (!targetUser) {
+          throw new Error('Enter your username first to use biometric sign-in.')
+        }
+        const session = await loginOrUnlockWithBiometric(targetUser)
+        finishAuth(session)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Biometric unlock failed'
+        if (!opts?.auto) {
+          setError(msg)
+        }
+      } finally {
+        setBusy(false)
       }
-      const session = await loginOrUnlockWithBiometric(targetUser)
-      finishAuth(session)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Biometric unlock failed')
-    } finally {
-      setBusy(false)
+    },
+    [lockedUser, username, finishAuth]
+  )
+
+  useEffect(() => {
+    if (
+      canBiometricOnlyUnlock &&
+      lockedUser &&
+      hasDeviceBiometric(lockedUser.id) &&
+      !showPasswordFallback &&
+      !pendingSession &&
+      !autoPromptedRef.current
+    ) {
+      autoPromptedRef.current = true
+      void handleBiometric({ auto: true })
     }
-  }
+  }, [
+    canBiometricOnlyUnlock,
+    lockedUser,
+    showPasswordFallback,
+    pendingSession,
+    handleBiometric,
+  ])
 
   const handleEnrollBiometricNow = async () => {
     if (!pendingSession) return
@@ -306,7 +353,8 @@ export function AuthGate({
                   setError('')
                   setPassword('')
                   setConfirmPassword('')
-                  localStorage.removeItem('formsarthi_last_user')
+                  setShowPasswordFallback(false)
+                  clearRememberedProfile()
                   await logoutSession()
                   onLoggedOut()
                 }}
@@ -362,73 +410,99 @@ export function AuthGate({
             </>
           )}
 
-          <div className="flex flex-col gap-1">
-            <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {mode === 'recover' ? 'New password (min 8 characters)' : 'Password'}{' '}
-              {mode === 'register' && !lockedUser ? '(min 8 characters)' : ''}
-            </label>
-            <input
-              type="password"
-              required
-              minLength={(mode === 'register' || mode === 'recover') && !lockedUser ? 8 : 1}
-              autoComplete={
-                (mode === 'register' || mode === 'recover') && !lockedUser
-                  ? 'new-password'
-                  : 'current-password'
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'recover' ? 'Enter new password' : 'Enter password'}
-              className="h-10 px-3.5 rounded-xl text-sm border"
+          {showPasswordForm && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  {mode === 'recover' ? 'New password (min 8 characters)' : 'Password'}{' '}
+                  {mode === 'register' && !lockedUser ? '(min 8 characters)' : ''}
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={(mode === 'register' || mode === 'recover') && !lockedUser ? 8 : 1}
+                  autoComplete={
+                    (mode === 'register' || mode === 'recover') && !lockedUser
+                      ? 'new-password'
+                      : 'current-password'
+                  }
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'recover' ? 'Enter new password' : 'Enter password'}
+                  className="h-10 px-3.5 rounded-xl text-sm border"
+                  style={{
+                    backgroundColor: 'var(--bg-page)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              {mode === 'recover' && !lockedUser && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Recovery Key
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                    placeholder="FS-XXXX-XXXX-XXXX-XXXX"
+                    className="h-10 px-3.5 rounded-xl text-sm border font-mono-tabular uppercase"
+                    style={{
+                      backgroundColor: 'var(--bg-page)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              )}
+
+              {(mode === 'register' || mode === 'recover') && !lockedUser && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Confirm password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="h-10 px-3.5 rounded-xl text-sm border"
+                    style={{
+                      backgroundColor: 'var(--bg-page)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {canBiometricOnlyUnlock && !showPasswordFallback && (
+            <div
+              className="rounded-2xl border p-4 flex flex-col items-center text-center gap-2"
               style={{
                 backgroundColor: 'var(--bg-page)',
                 borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
               }}
-            />
-          </div>
-
-          {mode === 'recover' && !lockedUser && (
-            <div className="flex flex-col gap-1">
-              <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Recovery Key
-              </label>
-              <input
-                type="text"
-                required
-                value={recoveryCode}
-                onChange={(e) => setRecoveryCode(e.target.value)}
-                placeholder="FS-XXXX-XXXX-XXXX-XXXX"
-                className="h-10 px-3.5 rounded-xl text-sm border font-mono-tabular uppercase"
-                style={{
-                  backgroundColor: 'var(--bg-page)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </div>
-          )}
-
-          {(mode === 'register' || mode === 'recover') && !lockedUser && (
-            <div className="flex flex-col gap-1">
-              <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Confirm password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter password"
-                className="h-10 px-3.5 rounded-xl text-sm border"
-                style={{
-                  backgroundColor: 'var(--bg-page)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
+            >
+              <div
+                className="h-12 w-12 rounded-2xl flex items-center justify-center"
+                style={{ backgroundColor: 'var(--bg-navy)', color: '#38bdf8' }}
+              >
+                <Fingerprint size={24} strokeWidth={1.75} />
+              </div>
+              <p className="text-sm font-medium">Biometric Permission Required</p>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Verify with Fingerprint, Face ID, or device biometrics to unlock
+                your encrypted Vault.
+              </p>
             </div>
           )}
 
@@ -444,37 +518,85 @@ export function AuthGate({
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="h-11 rounded-full text-sm font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-text)',
-            }}
-          >
-            {lockedUser ? (
-              <>
-                <Lock size={16} strokeWidth={1.75} />
-                {busy ? 'Decrypting Vault...' : 'Unlock with Password'}
-              </>
-            ) : mode === 'login' ? (
-              <>
-                <KeyRound size={16} strokeWidth={1.75} />
-                {busy ? 'Signing in...' : 'Sign in & Unlock'}
-              </>
-            ) : mode === 'recover' ? (
-              <>
-                <KeyRound size={16} strokeWidth={1.75} />
-                {busy ? 'Recovering Vault...' : 'Reset password & Unlock'}
-              </>
-            ) : (
-              <>
-                <UserPlus size={16} strokeWidth={1.75} />
-                {busy ? 'Creating encrypted Vault...' : 'Create encrypted Vault'}
-              </>
-            )}
-          </button>
+          {canBiometricOnlyUnlock && !showPasswordFallback ? (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleBiometric()}
+                className="h-11 rounded-full text-sm font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                <Fingerprint size={18} strokeWidth={1.75} />
+                {busy
+                  ? 'Waiting for biometrics...'
+                  : 'Unlock with Biometrics (Fingerprint / Face)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError('')
+                  setShowPasswordFallback(true)
+                }}
+                className="text-xs text-center hover:underline"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Use password instead
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-11 rounded-full text-sm font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                {lockedUser ? (
+                  <>
+                    <Lock size={16} strokeWidth={1.75} />
+                    {busy ? 'Decrypting Vault...' : 'Unlock with Password'}
+                  </>
+                ) : mode === 'login' ? (
+                  <>
+                    <KeyRound size={16} strokeWidth={1.75} />
+                    {busy ? 'Signing in...' : 'Sign in & Unlock'}
+                  </>
+                ) : mode === 'recover' ? (
+                  <>
+                    <KeyRound size={16} strokeWidth={1.75} />
+                    {busy ? 'Recovering Vault...' : 'Reset password & Unlock'}
+                  </>
+                ) : (
+                  <>
+                    <UserPlus size={16} strokeWidth={1.75} />
+                    {busy ? 'Creating encrypted Vault...' : 'Create encrypted Vault'}
+                  </>
+                )}
+              </button>
+
+              {canBiometricOnlyUnlock && showPasswordFallback && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('')
+                    setPassword('')
+                    setShowPasswordFallback(false)
+                  }}
+                  className="text-xs text-center hover:underline"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Back to Biometric Unlock
+                </button>
+              )}
+            </>
+          )}
 
           {!lockedUser && (mode === 'login' || mode === 'recover') && (
             <button
@@ -494,29 +616,25 @@ export function AuthGate({
             </button>
           )}
 
-          {bioSupported &&
-            ((lockedUser && lockedUser.hasBiometric) ||
-              (!lockedUser && mode === 'login')) && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleBiometric()}
-                className="h-11 rounded-full text-sm font-medium border flex items-center justify-center gap-2 transition-colors hover:bg-[var(--bg-raised)] disabled:opacity-50"
-                style={{
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <Fingerprint
-                  size={18}
-                  strokeWidth={1.75}
-                  style={{ color: 'var(--accent)' }}
-                />
-                {lockedUser
-                  ? 'Unlock with Biometrics (Fingerprint / Face)'
-                  : 'Sign in with Biometrics'}
-              </button>
-            )}
+          {bioSupported && !lockedUser && mode === 'login' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleBiometric()}
+              className="h-11 rounded-full text-sm font-medium border flex items-center justify-center gap-2 transition-colors hover:bg-[var(--bg-raised)] disabled:opacity-50"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Fingerprint
+                size={18}
+                strokeWidth={1.75}
+                style={{ color: 'var(--accent)' }}
+              />
+              Sign in with Biometrics
+            </button>
+          )}
         </form>
       </div>
     </div>

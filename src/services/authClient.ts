@@ -61,6 +61,74 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+const SAVED_PROFILE_KEY = 'formsarthi_saved_profile'
+const LAST_USER_KEY = 'formsarthi_last_user'
+const DEVICE_BIO_PREFIX = 'formsarthi_bio_device_'
+
+export function saveRememberedProfile(user: AuthUser): void {
+  try {
+    localStorage.setItem(LAST_USER_KEY, user.username)
+    localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify(user))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getRememberedProfile(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(SAVED_PROFILE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AuthUser>
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string') {
+      return null
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      displayName: parsed.displayName || parsed.username,
+      vaultSalt: parsed.vaultSalt || '',
+      hasRecoveryKey: Boolean(parsed.hasRecoveryKey),
+      hasBiometric: Boolean(parsed.hasBiometric),
+      biometrics: Array.isArray(parsed.biometrics) ? parsed.biometrics : [],
+    }
+  } catch {
+    return null
+  }
+}
+
+export function clearRememberedProfile(): void {
+  try {
+    localStorage.removeItem(SAVED_PROFILE_KEY)
+    localStorage.removeItem(LAST_USER_KEY)
+  } catch {
+    // Ignore
+  }
+}
+
+export function hasDeviceBiometric(userId: string): boolean {
+  try {
+    return localStorage.getItem(`${DEVICE_BIO_PREFIX}${userId}`) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markDeviceBiometric(userId: string): void {
+  try {
+    localStorage.setItem(`${DEVICE_BIO_PREFIX}${userId}`, '1')
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearDeviceBiometric(userId: string): void {
+  try {
+    localStorage.removeItem(`${DEVICE_BIO_PREFIX}${userId}`)
+  } catch {
+    // Ignore
+  }
+}
+
 export function isBiometricSupported(): boolean {
   return browserSupportsWebAuthn()
 }
@@ -69,6 +137,7 @@ export async function getCurrentSessionUser(): Promise<AuthUser | null> {
   const res = await fetch('/api/auth/me', { credentials: 'same-origin' })
   if (!res.ok) return null
   const data = (await res.json()) as { user: AuthUser }
+  saveRememberedProfile(data.user)
   return data.user
 }
 
@@ -93,6 +162,7 @@ export async function registerAccount(params: {
     }),
   })
 
+  saveRememberedProfile(data.user)
   return { user: data.user, vaultKey: mvk }
 }
 
@@ -110,6 +180,7 @@ export async function loginWithPassword(params: {
 
   const kek = await derivePasswordKek(params.password, data.user.vaultSalt)
   const vaultKey = await unwrapMasterVaultKey(data.wrappedMvkPassword, kek)
+  saveRememberedProfile(data.user)
   return { user: data.user, vaultKey }
 }
 
@@ -206,6 +277,8 @@ export async function registerBiometricPasskey(
             }),
           }
         )
+        markDeviceBiometric(upgraded.user.id)
+        saveRememberedProfile(upgraded.user)
         return upgraded.user
       }
     } catch {
@@ -213,6 +286,8 @@ export async function registerBiometricPasskey(
     }
   }
 
+  markDeviceBiometric(verified.user.id)
+  saveRememberedProfile(verified.user)
   return verified.user
 }
 
@@ -276,6 +351,8 @@ export async function loginOrUnlockWithBiometric(
   }
 
   const vaultKey = await unwrapMasterVaultKey(verified.wrappedMvkBio, kek)
+  markDeviceBiometric(verified.user.id)
+  saveRememberedProfile(verified.user)
   return { user: verified.user, vaultKey }
 }
 
@@ -284,10 +361,15 @@ export async function removeBiometricPasskey(credId: string): Promise<AuthUser> 
     `/api/webauthn/credentials/${encodeURIComponent(credId)}`,
     { method: 'DELETE' }
   )
+  if (data.user.biometrics.length === 0) {
+    clearDeviceBiometric(data.user.id)
+  }
+  saveRememberedProfile(data.user)
   return data.user
 }
 
 export async function logoutSession(): Promise<void> {
+  clearRememberedProfile()
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
@@ -383,6 +465,7 @@ export async function recoverPasswordWithKey(params: {
     }
   )
 
+  saveRememberedProfile(completeData.user)
   return { user: completeData.user, vaultKey }
 }
 
@@ -391,6 +474,7 @@ export async function deleteServerAccount(password: string): Promise<void> {
     method: 'POST',
     body: JSON.stringify({ password }),
   })
+  clearRememberedProfile()
 }
 
 export interface RemoteSyncResponse {

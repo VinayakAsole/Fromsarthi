@@ -13,11 +13,14 @@ import { db } from './db/database'
 import {
   buildRowFromSync,
   clearCloudVault,
+  clearRememberedProfile,
   deleteCloudVaultDoc,
   fetchCloudVaultSync,
   getCurrentSessionUser,
+  getRememberedProfile,
   logoutSession,
   pushCloudVaultRows,
+  saveRememberedProfile,
   type AuthUser,
 } from './services/authClient'
 import { evaluateValidity } from './services/validityChecker'
@@ -144,10 +147,12 @@ export function App() {
     let active = true
     getCurrentSessionUser()
       .then((u) => {
-        if (active) setUser(u)
+        if (!active) return
+        setUser(u ?? getRememberedProfile())
       })
       .catch(() => {
-        // Offline or backend unavailable — stay on AuthGate cleanly
+        // Offline or backend waking up — keep remembered profile so user is not logged out
+        if (active) setUser(getRememberedProfile())
       })
       .finally(() => {
         if (active) setAuthChecked(true)
@@ -412,7 +417,7 @@ export function App() {
   }, [user, vaultKey, lockVault])
 
   const handleLogout = useCallback(async () => {
-    localStorage.removeItem('formsarthi_last_user')
+    clearRememberedProfile()
     setUser(null)
     setVaultKey(null)
     setDocs([])
@@ -427,7 +432,7 @@ export function App() {
     if (user) {
       await db.encryptedDocuments.where('ownerId').equals(user.id).delete()
     }
-    localStorage.removeItem('formsarthi_last_user')
+    clearRememberedProfile()
     setUser(null)
     setVaultKey(null)
     setDocs([])
@@ -465,10 +470,12 @@ export function App() {
           key={user ? `locked-${user.id}` : 'logged-out'}
           lockedUser={user}
           onAuthenticated={({ user: authedUser, vaultKey: key }) => {
+            saveRememberedProfile(authedUser)
             setUser(authedUser)
             setVaultKey(key)
           }}
           onLoggedOut={() => {
+            clearRememberedProfile()
             setUser(null)
             setVaultKey(null)
             setDocs([])
@@ -575,7 +582,10 @@ export function App() {
             onToggleTheme={setTheme}
             user={user}
             vaultKey={vaultKey}
-            onUpdateUser={setUser}
+            onUpdateUser={(updatedUser) => {
+              saveRememberedProfile(updatedUser)
+              setUser(updatedUser)
+            }}
             onLockVault={lockVault}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
