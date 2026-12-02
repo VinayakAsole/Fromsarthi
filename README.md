@@ -44,51 +44,10 @@
 ### Live App (Web & Installable Android/iOS PWA)
 - **Open Live App**: **[https://fromsarthi-production.up.railway.app](https://fromsarthi-production.up.railway.app/)**
 
-### Option 1: Install as an App on Android / iOS / Desktop (PWA)
+### : Install as an App on Android / iOS / Desktop (PWA)
 1. Open **[https://fromsarthi-production.up.railway.app](https://fromsarthi-production.up.railway.app/)** in **Chrome** (Android/Desktop) or **Safari** (iOS).
 2. Tap **Install App** inside FormSarthi (or Chrome's **Add to Home screen / Install app**).
 3. FormSarthi installs as a standalone app (`display: standalone` via [manifest.webmanifest](public/manifest.webmanifest) and [sw.js](public/sw.js)) with **no browser URL bar** and offline support for Vault, Resizer, Converter, and local Q&A.
-
-### Option 2: Download Source Code
-- **Download ZIP**: [Fromsarthi-main.zip](https://github.com/VinayakAsole/Fromsarthi/archive/refs/heads/main.zip)
-- **Clone with Git**:
-  ```bash
-  git clone https://github.com/VinayakAsole/Fromsarthi.git
-  cd Fromsarthi
-  ```
-
----
-
-## Local Development & Running
-
-Requires **Node.js >= 24.0.0** (uses built-in `node:sqlite`).
-
-```bash
-npm install
-cp .env.example .env.local   # Add your GEMINI_API_KEY
-npm run dev:server           # Starts security/sync backend on http://127.0.0.1:8787
-npm run dev                  # Starts Vite dev server on http://localhost:5173
-```
-
----
-
-## Verification & Production Deployment
-
-```bash
-npm run lint                 # Oxlint check
-npm test                     # Unit crypto/domain tests + backend isolation tests
-npm run build                # TypeScript check + production Vite bundle (dist/)
-npm start                    # Serves built dist/ + /api/* on PORT (default 8787)
-```
-
-Set these environment variables on your production host (Render / Railway / Fly.io / VPS):
-- `NODE_ENV=production`
-- `HOST=0.0.0.0`
-- `DATA_DIR=/var/data/formsarthi` *(mount a persistent disk here for SQLite)*
-- `PUBLIC_ORIGIN=https://<your-domain>`
-- `SERVER_WRAP_SECRET=<random 64-char hex secret>`
-- `GEMINI_API_KEY=<your Gemini API key>`
-- `TRUST_PROXY=1`
 
 ---
 
