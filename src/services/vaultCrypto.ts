@@ -38,9 +38,10 @@ export function base64UrlToUint8Array(b64u: string): Uint8Array<ArrayBuffer> {
 }
 
 export function normalizeWebAuthnPrfExtensions<
-  T extends { extensions?: Record<string, unknown> },
+  T extends { extensions?: object },
 >(options: T): T {
-  const prf = options?.extensions?.prf as
+  const extObj = options?.extensions as Record<string, unknown> | undefined
+  const prf = extObj?.prf as
     | {
         eval?: { first?: unknown; second?: unknown }
         evalByCredential?: Record<string, { first?: unknown; second?: unknown }>
@@ -70,14 +71,14 @@ export function normalizeWebAuthnPrfExtensions<
   return {
     ...options,
     extensions: {
-      ...options.extensions,
+      ...extObj,
       prf: {
         ...prf,
         ...(prf.eval ? { eval: convertVals(prf.eval) } : {}),
         ...(nextEvalByCred ? { evalByCredential: nextEvalByCred } : {}),
       },
     },
-  }
+  } as T
 }
 
 export function prfValueToArrayBuffer(
