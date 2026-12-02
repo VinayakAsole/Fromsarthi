@@ -1,0 +1,750 @@
+import { useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  Crop,
+  FileText,
+  FolderArchive,
+  GraduationCap,
+  Layers,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  UserSquare2,
+} from 'lucide-react'
+import { CATEGORY_MAP } from '../data/presets'
+import { useBlobUrl } from '../hooks/useBlobUrl'
+import { useTranslation } from '../i18n/I18nContext'
+import { evaluateValidity, formatIsoToIndian } from '../services/validityChecker'
+import type { DocumentCategory, DocumentGroup, DocumentRecord } from '../types'
+import type { AppNotification } from './NotificationCenter'
+import { StatusBadge } from './StatusBadge'
+import { VerificationModal } from './VerificationModal'
+
+interface VaultPageProps {
+  docs: DocumentRecord[]
+  referenceDate: Date
+  onOpenInResizer: (docId: string) => void
+  onSaveDoc: (doc: DocumentRecord) => Promise<void>
+  onSaveManyDocs: (docs: DocumentRecord[]) => Promise<void>
+  onDeleteDoc: (docId: string) => Promise<void>
+  onNotify: (n: Omit<AppNotification, 'id' | 'timestamp'>) => void
+}
+
+async function computeBlobHash(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', buf)
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function createSamplePngBlob(label: string): Promise<Blob> {
+  const canvas = document.createElement('canvas')
+  canvas.width = 600
+  canvas.height = 400
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#f8fafc'
+  ctx.fillRect(0, 0, 600, 400)
+  ctx.strokeStyle = '#1d4ed8'
+  ctx.lineWidth = 4
+  ctx.strokeRect(16, 16, 568, 368)
+  ctx.fillStyle = '#0f172a'
+  ctx.font = 'bold 24px sans-serif'
+  ctx.fillText('SAMPLE DOCUMENT', 40, 72)
+  ctx.font = '18px monospace'
+  ctx.fillStyle = '#475569'
+  ctx.fillText(label, 40, 120)
+  ctx.fillText('Verified Local Vault Preview', 40, 160)
+  return new Promise((resolve) =>
+    canvas.toBlob((b) => resolve(b!), 'image/png')
+  )
+}
+
+function BlobThumb({
+  blob,
+  mimeType,
+  alt,
+}: {
+  blob: Blob
+  mimeType: string
+  alt: string
+}) {
+  const url = useBlobUrl(blob, mimeType)
+  if (!url) {
+    return (
+      <FileText
+        size={22}
+        strokeWidth={1.5}
+        style={{ color: 'var(--text-muted)' }}
+      />
+    )
+  }
+  return <img src={url} alt={alt} className="w-full h-full object-cover" />
+}
+
+const CATEGORY_CARDS: {
+  id: DocumentGroup | 'all'
+  bg: string
+  icon: typeof Layers
+}[] = [
+  { id: 'all', bg: '#11192e', icon: Layers },
+  { id: 'identity_banking', bg: '#0891b2', icon: ShieldCheck },
+  { id: 'education', bg: '#1d4ed8', icon: GraduationCap },
+  { id: 'eligibility_reservation', bg: '#dc2626', icon: Award },
+  { id: 'biometrics', bg: '#15803d', icon: UserSquare2 },
+]
+
+export function VaultPage({
+  docs,
+  referenceDate,
+  onOpenInResizer,
+  onSaveDoc,
+  onSaveManyDocs,
+  onDeleteDoc,
+  onNotify,
+}: VaultPageProps) {
+  const { t } = useTranslation()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [search, setSearch] = useState('')
+  const [groupFilter, setGroupFilter] = useState<DocumentGroup | 'all'>('all')
+  const [loadingSamples, setLoadingSamples] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [draftRecord, setDraftRecord] = useState<
+    | (Partial<DocumentRecord> & {
+        originalFileBlob: Blob
+        fileName: string
+        mimeType: string
+        originalSizeKB: number
+      })
+    | null
+  >(null)
+
+  const handleFilePicked = async (file: File) => {
+    const allowedExt = /\.(jpe?g|png|webp|pdf)$/i.test(file.name)
+    const allowedMime =
+      file.type === 'image/jpeg' ||
+      file.type === 'image/png' ||
+      file.type === 'image/webp' ||
+      file.type === 'application/pdf'
+    if (!allowedMime && !(file.type === '' && allowedExt)) {
+      onNotify({
+        type: 'warning',
+        title: 'Unsupported file format',
+        message: 'Upload a JPG, PNG, WebP image, or PDF document.',
+      })
+      return
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      onNotify({
+        type: 'warning',
+        title: 'File too large',
+        message: 'Maximum Vault document size is 25 MB.',
+      })
+      return
+    }
+
+    try {
+      const sizeKB = Number((file.size / 1024).toFixed(1))
+      const fileHash = await computeBlobHash(file)
+
+      const duplicate = docs.find(
+        (d) =>
+          (d.fileHash && d.fileHash === fileHash) ||
+          (!d.fileHash && d.fileName === file.name && d.originalSizeKB === sizeKB)
+      )
+      if (duplicate) {
+        onNotify({
+          type: 'warning',
+          title: 'Document already in Vault',
+          message: `"${duplicate.title}" (${duplicate.fileName}) is already saved in your Vault.`,
+        })
+        return
+      }
+
+      let dims: { width: number; height: number } | undefined
+
+      if (file.type.startsWith('image/')) {
+        const url = URL.createObjectURL(file)
+        dims = await new Promise((resolve) => {
+          const img = new Image()
+          img.onload = () => {
+            URL.revokeObjectURL(url)
+            resolve({ width: img.naturalWidth, height: img.naturalHeight })
+          }
+          img.onerror = () => {
+            URL.revokeObjectURL(url)
+            resolve(undefined)
+          }
+          img.src = url
+        })
+      }
+
+      const cat: DocumentCategory = 'aadhaar'
+
+      setDraftRecord({
+        category: cat,
+        title: CATEGORY_MAP[cat].label,
+        originalFileBlob: file,
+        fileHash,
+        fileName: file.name,
+        mimeType:
+          file.type ||
+          (file.name.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : 'image/jpeg'),
+        originalDimensions: dims,
+        originalSizeKB: sizeKB,
+      })
+    } catch (err) {
+      onNotify({
+        type: 'error',
+        title: 'Could not open file',
+        message: err instanceof Error ? err.message : 'Failed to inspect document.',
+      })
+    }
+  }
+
+  const handleLoadSamples = async () => {
+    if (loadingSamples) return
+    setLoadingSamples(true)
+    try {
+    const [sscBlob, nclBlob, incBlob, bankBlob] = await Promise.all([
+      createSamplePngBlob('SSC Seat No: M214893 • Maharashtra Board'),
+      createSamplePngBlob('NCL/2024/0098412 • Valid until 31/03/2027'),
+      createSamplePngBlob('INC/2025/441209 • Expired 31/03/2026'),
+      createSamplePngBlob('SBI Passbook • IFSC: SBIN0001234 • DBT Seeded'),
+    ])
+
+    const samples: DocumentRecord[] = [
+      {
+        id: 'sample_ssc',
+        category: 'ssc_marksheet',
+        title: 'SSC (10th) Marksheet',
+        originalFileBlob: sscBlob,
+        fileName: 'ssc-marksheet.png',
+        mimeType: 'image/png',
+        originalDimensions: { width: 600, height: 400 },
+        originalSizeKB: Number((sscBlob.size / 1024).toFixed(1)),
+        uploadedAt: new Date().toISOString(),
+        verified: true,
+        hasExpiry: false,
+        issueDate: '2021-07-16',
+        extractedFields: {
+          seat_no: 'M214893',
+          board_name: 'Maharashtra State Board, Pune',
+          passing_year: '2021',
+          percentage: '89.40%',
+        },
+      },
+      {
+        id: 'sample_ncl',
+        category: 'ncl',
+        title: 'Non-Creamy Layer Certificate',
+        originalFileBlob: nclBlob,
+        fileName: 'ncl-certificate.png',
+        mimeType: 'image/png',
+        originalDimensions: { width: 600, height: 400 },
+        originalSizeKB: Number((nclBlob.size / 1024).toFixed(1)),
+        uploadedAt: new Date().toISOString(),
+        verified: true,
+        hasExpiry: true,
+        issueDate: '2024-04-15',
+        expiryDate: '2027-03-31',
+        extractedFields: {
+          certificate_no: 'NCL/2024/0098412',
+          barcode_no: '4120987654321098',
+          issuing_authority: 'Sub-Divisional Officer (SDO), Darwha',
+          holder_name: 'RAHUL DESHMUKH',
+        },
+      },
+      {
+        id: 'sample_income_expired',
+        category: 'income_certificate',
+        title: 'Income Certificate (FY 2025-26)',
+        originalFileBlob: incBlob,
+        fileName: 'income-2025.png',
+        mimeType: 'image/png',
+        originalDimensions: { width: 600, height: 400 },
+        originalSizeKB: Number((incBlob.size / 1024).toFixed(1)),
+        uploadedAt: new Date().toISOString(),
+        verified: true,
+        hasExpiry: true,
+        issueDate: '2025-05-12',
+        expiryDate: '2026-03-31',
+        extractedFields: {
+          certificate_no: 'INC/2025/441209',
+          barcode_no: '8834120977551102',
+          annual_income: '96,000',
+          issuing_authority: 'Tahsildar, Darwha',
+        },
+      },
+      {
+        id: 'sample_bank',
+        category: 'bank_passbook',
+        title: 'Bank Passbook (Aadhaar-seeded)',
+        originalFileBlob: bankBlob,
+        fileName: 'bank-passbook.png',
+        mimeType: 'image/png',
+        originalDimensions: { width: 600, height: 400 },
+        originalSizeKB: Number((bankBlob.size / 1024).toFixed(1)),
+        uploadedAt: new Date().toISOString(),
+        verified: true,
+        hasExpiry: false,
+        extractedFields: {
+          account_no: '38910442190',
+          ifsc_code: 'SBIN0001234',
+          bank_name: 'State Bank of India',
+          aadhaar_seeded: 'Active (NPCI)',
+        },
+      },
+    ]
+
+      await onSaveManyDocs(samples)
+      onNotify({
+        type: 'warning',
+        title: 'Expired certificate detected',
+        message: 'Income Certificate (FY 2025-26) expired on 31/03/2026.',
+      })
+    } catch (err) {
+      onNotify({
+        type: 'error',
+        title: 'Failed to load sample docs',
+        message: err instanceof Error ? err.message : 'Could not save samples.',
+      })
+    } finally {
+      setLoadingSamples(false)
+    }
+  }
+
+  const validCount = docs.filter(
+    (d) => evaluateValidity(d, referenceDate).status === 'valid'
+  ).length
+  const attentionCount = docs.length - validCount
+
+  const countByGroup = (grp: DocumentGroup | 'all') =>
+    grp === 'all'
+      ? docs.length
+      : docs.filter((d) => CATEGORY_MAP[d.category]?.group === grp).length
+
+  const filteredDocs = docs.filter((d) => {
+    const meta = CATEGORY_MAP[d.category]
+    if (groupFilter !== 'all' && meta?.group !== groupFilter) return false
+    if (!search.trim()) return true
+    const q = search.toLowerCase()
+    const fieldsJoined = Object.values(d.extractedFields).join(' ').toLowerCase()
+    return (
+      d.title.toLowerCase().includes(q) ||
+      (d.customCategory?.toLowerCase().includes(q) ?? false) ||
+      (meta?.label.toLowerCase().includes(q) ?? false) ||
+      fieldsJoined.includes(q)
+    )
+  })
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Top Rounded Midnight Navy Hero Card */}
+      <section
+        className="rounded-[24px] p-5 sm:p-6 text-white flex flex-col gap-5"
+        style={{
+          backgroundColor: 'var(--bg-navy)',
+          boxShadow: '0 14px 36px -10px rgba(15, 23, 42, 0.28)',
+        }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-[26px] sm:text-[30px] font-medium leading-tight tracking-tight text-white">
+              {t('vault.title')}
+            </h1>
+            <p className="text-sm mt-1 text-slate-300">{t('vault.subtitle')}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {docs.length === 0 && (
+              <button
+                type="button"
+                disabled={loadingSamples}
+                onClick={handleLoadSamples}
+                className="h-10 px-4 rounded-full text-sm border border-white/20 text-slate-200 hover:bg-white/10 transition-colors disabled:opacity-50"
+              >
+                {t('vault.load_samples')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-10 px-5 rounded-full text-sm font-medium flex items-center gap-2 whitespace-nowrap shrink-0 transition-transform active:scale-[0.98]"
+              style={{
+                backgroundColor: '#38bdf8',
+                color: '#0b1120',
+              }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('vault.upload')}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) handleFilePicked(file)
+                e.target.value = ''
+              }}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Column Interactive Stats Strip (inspired by reference) */}
+      {docs.length > 0 && (
+        <div
+          className="rounded-[20px] border p-4 grid grid-cols-3 gap-2 text-center"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-hairline)',
+            boxShadow: 'var(--card-shadow)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setGroupFilter('all')}
+            className="flex flex-col items-center gap-1 py-1 rounded-xl hover:bg-[var(--bg-raised)] transition-colors"
+          >
+            <FolderArchive
+              size={18}
+              strokeWidth={1.5}
+              style={{ color: 'var(--accent)' }}
+            />
+            <span className="text-lg font-medium font-mono-tabular">
+              {docs.length}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('vault.stat_documents')}
+            </span>
+          </button>
+
+          <div className="flex flex-col items-center gap-1 py-1">
+            <CheckCircle2
+              size={18}
+              strokeWidth={1.5}
+              style={{ color: 'var(--valid)' }}
+            />
+            <span className="text-lg font-medium font-mono-tabular">
+              {validCount}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('status.valid')}
+            </span>
+          </div>
+
+          <div className="flex flex-col items-center gap-1 py-1">
+            <AlertTriangle
+              size={18}
+              strokeWidth={1.5}
+              style={{
+                color:
+                  attentionCount > 0 ? 'var(--expired)' : 'var(--text-muted)',
+              }}
+            />
+            <span className="text-lg font-medium font-mono-tabular">
+              {attentionCount}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('vault.stat_alerts')}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Category Cards + Search */}
+      {docs.length > 0 && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {CATEGORY_CARDS.map((card) => {
+              const Icon = card.icon
+              const active = groupFilter === card.id
+              const count = countByGroup(card.id)
+              const label =
+                card.id === 'all' ? t('vault.all') : t(`group.${card.id}`)
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => setGroupFilter(card.id)}
+                  className="rounded-[20px] p-4 text-left text-white flex flex-col justify-between gap-3 transition-transform hover:-translate-y-0.5"
+                  style={{
+                    backgroundColor: card.bg,
+                    boxShadow: active
+                      ? '0 0 0 3px var(--bg-page), 0 0 0 5px var(--accent)'
+                      : '0 8px 20px -6px rgba(15, 23, 42, 0.22)',
+                  }}
+                >
+                  <Icon size={20} strokeWidth={1.5} className="text-white/90" />
+                  <div>
+                    <div className="text-sm font-medium leading-snug">
+                      {label}
+                    </div>
+                    <div className="text-xs text-white/80 font-mono-tabular mt-0.5">
+                      {count} {count === 1 ? t('vault.doc_singular') : t('vault.doc_plural')}
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="relative">
+            <Search
+              size={16}
+              strokeWidth={1.5}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('vault.search')}
+              className="w-full h-10 pl-10 pr-4 rounded-full text-sm border"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+                boxShadow: 'var(--card-shadow)',
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Empty State / Dropzone */}
+      {docs.length === 0 ? (
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const file = e.dataTransfer.files?.[0]
+            if (file) handleFilePicked(file)
+          }}
+          className="rounded-[24px] border border-dashed p-12 flex flex-col items-center justify-center text-center gap-3"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--card-shadow)',
+          }}
+        >
+          <div
+            className="h-12 w-12 rounded-2xl flex items-center justify-center border"
+            style={{
+              backgroundColor: 'var(--bg-raised)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--accent)',
+            }}
+          >
+            <Upload size={22} strokeWidth={1.5} />
+          </div>
+          <div className="text-base font-medium">{t('vault.drop_title')}</div>
+          <p className="text-sm max-w-md" style={{ color: 'var(--text-secondary)' }}>
+            {t('vault.drop_hint')}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {filteredDocs.map((doc) => {
+            const evalResult = evaluateValidity(doc, referenceDate)
+            const blocked = evalResult.status === 'expired'
+            const catMeta = CATEGORY_MAP[doc.category]
+
+            return (
+              <article
+                key={doc.id}
+                className="rounded-[20px] border p-5 flex flex-col gap-4 transition-shadow hover:shadow-md"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: blocked
+                    ? 'color-mix(in srgb, var(--expired) 40%, transparent)'
+                    : 'var(--border-hairline)',
+                  boxShadow: 'var(--card-shadow)',
+                }}
+              >
+                <div className="flex items-start gap-3.5">
+                  {/* Preview Thumb */}
+                  <div
+                    className="w-16 h-16 rounded-2xl border shrink-0 overflow-hidden flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--bg-raised)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    <BlobThumb
+                      blob={doc.originalFileBlob}
+                      mimeType={doc.mimeType}
+                      alt={doc.title}
+                    />
+                  </div>
+
+                  {/* Document Title, Validation & Meta */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-[15px] font-medium truncate">
+                        {doc.title}
+                      </h3>
+                      <StatusBadge status={evalResult.status} />
+                    </div>
+                    <div
+                      className="text-xs mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>{doc.customCategory || catMeta?.label || doc.category}</span>
+                      <span>•</span>
+                      <span>{doc.originalSizeKB.toFixed(1)} KB</span>
+                      {doc.issueDate && (
+                        <>
+                          <span>•</span>
+                          <span>
+                            {t('vault.issued')} {formatIsoToIndian(doc.issueDate)}
+                          </span>
+                        </>
+                      )}
+                      {doc.hasExpiry && doc.expiryDate && (
+                        <>
+                          <span>•</span>
+                          <span
+                            style={{
+                              color: blocked ? 'var(--expired)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {t('vault.valid_up_to')} {formatIsoToIndian(doc.expiryDate)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenInResizer(doc.id)}
+                      className="h-8 px-3.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-raised)]"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: blocked
+                          ? 'var(--expired)'
+                          : 'var(--text-primary)',
+                      }}
+                    >
+                      <Crop size={14} strokeWidth={1.5} />
+                      {blocked ? t('vault.export_locked') : t('vault.open_resizer')}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDraftRecord(doc)}
+                      className="h-8 px-3.5 rounded-full text-xs border flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-raised)]"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Pencil size={14} strokeWidth={1.5} />
+                      {t('vault.verify_edit')}
+                    </button>
+                  </div>
+
+                  {confirmDeleteId === doc.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setConfirmDeleteId(null)
+                          try {
+                            await onDeleteDoc(doc.id)
+                          } catch (err) {
+                            onNotify({
+                              type: 'error',
+                              title: 'Delete failed',
+                              message:
+                                err instanceof Error ? err.message : 'Could not delete document.',
+                            })
+                          }
+                        }}
+                        className="h-7 px-2.5 rounded-full text-xs font-medium text-white"
+                        style={{ backgroundColor: 'var(--expired)' }}
+                      >
+                        {t('vault.confirm_delete')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="h-7 px-2.5 rounded-full text-xs border"
+                        style={{
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {t('verify.cancel')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(doc.id)}
+                      className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-[var(--bg-raised)]"
+                      style={{ color: 'var(--text-muted)' }}
+                      aria-label={`${t('vault.delete')}: ${doc.title}`}
+                      title={t('vault.delete')}
+                    >
+                      <Trash2 size={14} strokeWidth={1.5} />
+                    </button>
+                  )}
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+
+      {draftRecord && (
+        <VerificationModal
+          open={true}
+          initialRecord={draftRecord}
+          onNotify={onNotify}
+          onCancel={() => setDraftRecord(null)}
+          onSave={async (rec) => {
+            if (!draftRecord.id && rec.fileHash) {
+              const dup = docs.find((d) => d.fileHash === rec.fileHash)
+              if (dup) {
+                onNotify({
+                  type: 'warning',
+                  title: 'Document already in Vault',
+                  message: `"${dup.title}" is already saved in your Vault.`,
+                })
+                setDraftRecord(null)
+                return
+              }
+            }
+            await onSaveDoc(rec)
+            const ev = evaluateValidity(rec, referenceDate)
+            if (ev.status !== 'valid') {
+              onNotify({
+                type: ev.status === 'expired' ? 'error' : 'warning',
+                title: rec.title,
+                message: ev.reason,
+              })
+            }
+            setDraftRecord(null)
+          }}
+        />
+      )}
+    </div>
+  )
+}
