@@ -60,8 +60,13 @@
   box-sizing: border-box;
 }
 
-body {
+html, body {
   margin: 0;
+  overscroll-behavior: none;
+  overscroll-behavior-y: contain;
+}
+
+body {
   background-color: var(--bg-page);
   color: var(--text-primary);
   font-family: var(--font-sans);

@@ -7,10 +7,12 @@ import {
   derivePasswordKek,
   derivePrfKek,
   deriveRecoverySecrets,
+  exportVaultKeyBase64,
   generateMasterVaultKey,
   generateRandomBase64,
   generateRecoveryCode,
   importRawWrapKek,
+  importVaultKeyBase64,
   normalizeWebAuthnPrfExtensions,
   prfValueToArrayBuffer,
   rowToSyncPayload,
@@ -64,6 +66,54 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 const SAVED_PROFILE_KEY = 'formsarthi_saved_profile'
 const LAST_USER_KEY = 'formsarthi_last_user'
 const DEVICE_BIO_PREFIX = 'formsarthi_bio_device_'
+const WINDOW_MVK_KEY = 'formsarthi_window_mvk'
+
+export async function saveWindowSessionVaultKey(
+  userId: string,
+  vaultKey: CryptoKey
+): Promise<void> {
+  try {
+    const keyB64 = await exportVaultKeyBase64(vaultKey)
+    window.sessionStorage.setItem(
+      WINDOW_MVK_KEY,
+      JSON.stringify({ userId, keyB64 })
+    )
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+}
+
+export async function restoreWindowSessionVaultKey(
+  expectedUserId: string
+): Promise<CryptoKey | null> {
+  try {
+    const raw = window.sessionStorage.getItem(WINDOW_MVK_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { userId?: string; keyB64?: string }
+    if (!parsed || parsed.userId !== expectedUserId || !parsed.keyB64) {
+      return null
+    }
+    return await importVaultKeyBase64(parsed.keyB64)
+  } catch {
+    return null
+  }
+}
+
+export function hasWindowSessionVaultKey(): boolean {
+  try {
+    return Boolean(window.sessionStorage.getItem(WINDOW_MVK_KEY))
+  } catch {
+    return false
+  }
+}
+
+export function clearWindowSessionVaultKey(): void {
+  try {
+    window.sessionStorage.removeItem(WINDOW_MVK_KEY)
+  } catch {
+    // Ignore
+  }
+}
 
 export function saveRememberedProfile(user: AuthUser): void {
   try {
@@ -378,6 +428,7 @@ export async function removeBiometricPasskey(credId: string): Promise<AuthUser> 
 }
 
 export async function logoutSession(): Promise<void> {
+  clearWindowSessionVaultKey()
   clearRememberedProfile()
   try {
     await fetch('/api/auth/logout', {
@@ -483,6 +534,7 @@ export async function deleteServerAccount(password: string): Promise<void> {
     method: 'POST',
     body: JSON.stringify({ password }),
   })
+  clearWindowSessionVaultKey()
   clearRememberedProfile()
 }
 

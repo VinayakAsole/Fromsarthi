@@ -175,6 +175,22 @@ export async function generateMasterVaultKey(): Promise<CryptoKey> {
   ])
 }
 
+export async function exportVaultKeyBase64(mvk: CryptoKey): Promise<string> {
+  const raw = await crypto.subtle.exportKey('raw', mvk)
+  return toBase64(new Uint8Array(raw))
+}
+
+export async function importVaultKeyBase64(b64: string): Promise<CryptoKey> {
+  const raw = fromBase64(b64)
+  return crypto.subtle.importKey(
+    'raw',
+    raw as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt']
+  )
+}
+
 export async function derivePasswordKek(
   password: string,
   vaultSaltBase64: string

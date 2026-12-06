@@ -14,13 +14,17 @@ import {
   buildRowFromSync,
   clearCloudVault,
   clearRememberedProfile,
+  clearWindowSessionVaultKey,
   deleteCloudVaultDoc,
   fetchCloudVaultSync,
   getCurrentSessionUser,
   getRememberedProfile,
+  hasWindowSessionVaultKey,
   logoutSession,
   pushCloudVaultRows,
+  restoreWindowSessionVaultKey,
   saveRememberedProfile,
+  saveWindowSessionVaultKey,
   type AuthUser,
 } from './services/authClient'
 import { evaluateValidity } from './services/validityChecker'
@@ -71,7 +75,9 @@ function TabLoadingFallback() {
 }
 
 export function App() {
-  const [showSplash, setShowSplash] = useState(true)
+  const [showSplash, setShowSplash] = useState(
+    () => !hasWindowSessionVaultKey()
+  )
   const [showOnboarding, setShowOnboarding] = useState(
     () => localStorage.getItem('formsarthi_onboarded') !== '1'
   )
@@ -146,18 +152,25 @@ export function App() {
 
   useEffect(() => {
     let active = true
-    getCurrentSessionUser()
-      .then((u) => {
-        if (!active) return
-        setUser(u ?? getRememberedProfile())
-      })
-      .catch(() => {
+    ;(async () => {
+      let resolvedUser: AuthUser | null = null
+      try {
+        resolvedUser = (await getCurrentSessionUser()) ?? getRememberedProfile()
+      } catch {
         // Offline or backend waking up — keep remembered profile so user is not logged out
-        if (active) setUser(getRememberedProfile())
-      })
-      .finally(() => {
-        if (active) setAuthChecked(true)
-      })
+        resolvedUser = getRememberedProfile()
+      }
+      if (!active) return
+      setUser(resolvedUser)
+      if (resolvedUser) {
+        const restoredKey = await restoreWindowSessionVaultKey(resolvedUser.id)
+        if (active && restoredKey) {
+          setVaultKey(restoredKey)
+        }
+      }
+    })().finally(() => {
+      if (active) setAuthChecked(true)
+    })
     return () => {
       active = false
     }
@@ -375,6 +388,7 @@ export function App() {
   }, [installPrompt])
 
   const lockVault = useCallback(() => {
+    clearWindowSessionVaultKey()
     setVaultKey(null)
     setDocs([])
     setAssistantHistory([])
@@ -383,41 +397,8 @@ export function App() {
     setToasts([])
   }, [])
 
-  // Auto-lock decrypted Vault RAM after 15 minutes of inactivity
-  useEffect(() => {
-    if (!user || !vaultKey) return
-    const IDLE_LOCK_MS = 15 * 60 * 1000
-    let lastActive = Date.now()
-    let timer = window.setTimeout(lockVault, IDLE_LOCK_MS)
-
-    const resetIdleTimer = () => {
-      lastActive = Date.now()
-      window.clearTimeout(timer)
-      timer = window.setTimeout(lockVault, IDLE_LOCK_MS)
-    }
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastActive >= IDLE_LOCK_MS) {
-        lockVault()
-      }
-    }
-
-    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'touchstart']
-    for (const ev of events) {
-      window.addEventListener(ev, resetIdleTimer, { passive: true })
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-
-    return () => {
-      window.clearTimeout(timer)
-      for (const ev of events) {
-        window.removeEventListener(ev, resetIdleTimer)
-      }
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [user, vaultKey, lockVault])
-
   const handleLogout = useCallback(async () => {
+    clearWindowSessionVaultKey()
     clearRememberedProfile()
     setUser(null)
     setVaultKey(null)
@@ -433,6 +414,7 @@ export function App() {
     if (user) {
       await db.encryptedDocuments.where('ownerId').equals(user.id).delete()
     }
+    clearWindowSessionVaultKey()
     clearRememberedProfile()
     setUser(null)
     setVaultKey(null)
@@ -472,10 +454,12 @@ export function App() {
           lockedUser={user}
           onAuthenticated={({ user: authedUser, vaultKey: key }) => {
             saveRememberedProfile(authedUser)
+            void saveWindowSessionVaultKey(authedUser.id, key)
             setUser(authedUser)
             setVaultKey(key)
           }}
           onLoggedOut={() => {
+            clearWindowSessionVaultKey()
             clearRememberedProfile()
             setUser(null)
             setVaultKey(null)
