@@ -18,29 +18,186 @@ export interface QueryResponse {
   items: QueryAnswerItem[]
   detailItems: QueryAnswerItem[]
   source: 'local' | 'gemini'
+  missingTarget?: boolean
 }
 
-const ALIAS_MAP: Record<string, string[]> = {
-  ncl: ['ncl', 'non-creamy', 'non creamy', 'creamy layer', 'नॉन क्रिमी', 'नॉन-क्रिमी'],
-  ssc_marksheet: ['10th', 'ssc', 'tenth', 'matric', '10वी', 'दहावी', '10वीं', 'दसवीं'],
-  hsc_marksheet: ['12th', 'hsc', 'twelfth', '12वी', 'बारावी', '12वीं', 'बारहवीं'],
-  income_certificate: ['income', 'utpanna', 'उत्पन्न', 'आय'],
-  caste_certificate: ['caste', 'jati', 'जात', 'जाती', 'जाति'],
-  caste_validity: ['validity', 'caste validity', 'जात वैधता', 'जाति वैधता'],
-  domicile: ['domicile', 'residence', 'रहिवासी', 'अधिवास', 'निवास'],
-  bonafide: ['bonafide', 'study certificate', 'बोनाफाईड'],
-  bank_passbook: ['bank', 'ifsc', 'account', 'passbook', 'dbt', 'बँक', 'बैंक', 'खाते'],
-  aadhaar: ['aadhaar', 'aadhar', 'uid', 'आधार'],
-  pan: ['pan', 'पॅन', 'पैन'],
-  leaving_certificate: ['lc', 'tc', 'leaving', 'transfer', 'saral', 'शाळा सोडल्याचा', 'टीसी'],
-  fee_receipt: ['fee', 'receipt', 'cap', 'पावती', 'फीस'],
+export interface ConversationTurn {
+  question: string
+  summary: string
+  matchedDocTitles?: string[]
 }
+
+interface CategoryDetector {
+  id: string
+  label: string
+  categoryIds?: string[]
+  phrases: string[]
+  compactPhrases?: string[]
+}
+
+const CATEGORY_DETECTORS: CategoryDetector[] = [
+  {
+    id: 'ncl',
+    label: 'Non-Creamy Layer (NCL) Certificate',
+    categoryIds: ['ncl'],
+    phrases: ['ncl', 'non-creamy', 'non creamy', 'creamy layer', 'obc ncl', 'नॉन क्रिमी', 'नॉन-क्रिमी', 'नॉन क्रीमी'],
+    compactPhrases: ['noncreamylayer', 'creamylayer', 'noncreamy'],
+  },
+  {
+    id: 'ssc_marksheet',
+    label: 'SSC (10th) Marksheet',
+    categoryIds: ['ssc_marksheet'],
+    phrases: ['10th', 'ssc', 'tenth', 'matric', '10वी', 'दहावी', '10वीं', 'दसवीं'],
+  },
+  {
+    id: 'hsc_marksheet',
+    label: 'HSC (12th) Marksheet',
+    categoryIds: ['hsc_marksheet'],
+    phrases: ['12th', 'hsc', 'twelfth', '12वी', 'बारावी', '12वीं', 'बारहवीं'],
+  },
+  {
+    id: 'income_certificate',
+    label: 'Income Certificate',
+    categoryIds: ['income_certificate'],
+    phrases: ['income', 'utpanna', 'उत्पन्न', 'आय'],
+    compactPhrases: ['incomecertificate'],
+  },
+  {
+    id: 'ews_certificate',
+    label: 'EWS Certificate',
+    categoryIds: ['ews_certificate'],
+    phrases: ['ews', 'economically weaker'],
+    compactPhrases: ['ewscertificate'],
+  },
+  {
+    id: 'caste_validity',
+    label: 'Caste Validity Certificate',
+    categoryIds: ['caste_validity'],
+    phrases: ['caste validity', 'जात वैधता', 'जाति वैधता'],
+    compactPhrases: ['castevalidity'],
+  },
+  {
+    id: 'caste_certificate',
+    label: 'Caste Certificate',
+    categoryIds: ['caste_certificate'],
+    phrases: ['caste', 'jati', 'जात', 'जाती', 'जाति'],
+    compactPhrases: ['castecertificate'],
+  },
+  {
+    id: 'domicile',
+    label: 'Domicile Certificate',
+    categoryIds: ['domicile'],
+    phrases: ['domicile', 'residence', 'रहिवासी', 'अधिवास', 'निवास'],
+  },
+  {
+    id: 'nationality',
+    label: 'Nationality Certificate',
+    categoryIds: ['nationality'],
+    phrases: ['nationality', 'राष्ट्रीयत्व'],
+  },
+  {
+    id: 'bonafide',
+    label: 'Bonafide Certificate',
+    categoryIds: ['bonafide'],
+    phrases: ['bonafide', 'study certificate', 'बोनाफाईड'],
+  },
+  {
+    id: 'bank_passbook',
+    label: 'Bank Passbook',
+    categoryIds: ['bank_passbook'],
+    phrases: ['bank', 'ifsc', 'passbook', 'dbt', 'बँक', 'बैंक', 'खाते'],
+    compactPhrases: ['bankpassbook'],
+  },
+  {
+    id: 'aadhaar',
+    label: 'Aadhaar Card',
+    categoryIds: ['aadhaar'],
+    phrases: ['aadhaar', 'aadhar', 'uid', 'आधार'],
+  },
+  {
+    id: 'pan',
+    label: 'PAN Card',
+    categoryIds: ['pan'],
+    phrases: ['pan', 'पॅन', 'पैन'],
+    compactPhrases: ['pancard'],
+  },
+  {
+    id: 'voter_id',
+    label: 'Voter ID (EPIC)',
+    categoryIds: ['voter_id'],
+    phrases: ['voter', 'epic', 'मतदान'],
+    compactPhrases: ['voterid'],
+  },
+  {
+    id: 'ration_card',
+    label: 'Ration Card',
+    categoryIds: ['ration_card'],
+    phrases: ['ration', 'रेशन', 'राशन'],
+    compactPhrases: ['rationcard'],
+  },
+  {
+    id: 'leaving_certificate',
+    label: 'Leaving / Transfer Certificate (LC/TC)',
+    categoryIds: ['leaving_certificate'],
+    phrases: ['lc', 'tc', 'leaving', 'transfer', 'saral', 'शाळा सोडल्याचा', 'टीसी'],
+    compactPhrases: ['leavingcertificate', 'transfercertificate'],
+  },
+  {
+    id: 'prev_year_marksheet',
+    label: 'Previous Year Marksheet',
+    categoryIds: ['prev_year_marksheet'],
+    phrases: ['previous year', 'semester', 'sgpa', 'cgpa', 'prn'],
+  },
+  {
+    id: 'fee_receipt',
+    label: 'Admission Fee Receipt',
+    categoryIds: ['fee_receipt'],
+    phrases: ['fee', 'receipt', 'cap', 'पावती', 'फीस'],
+    compactPhrases: ['feereceipt'],
+  },
+  {
+    id: 'gap_certificate',
+    label: 'Gap Certificate',
+    categoryIds: ['gap_certificate'],
+    phrases: ['gap'],
+    compactPhrases: ['gapcertificate'],
+  },
+  {
+    id: 'cits',
+    label: 'CITS Certificate',
+    phrases: ['cits', 'craft instructor', 'ncic', 'cti'],
+  },
+  {
+    id: 'iti',
+    label: 'ITI Certificate / Marksheet',
+    phrases: ['iti', 'ncvt', 'scvt'],
+  },
+  {
+    id: 'passport',
+    label: 'Passport',
+    phrases: ['passport', 'पासपोर्ट'],
+  },
+  {
+    id: 'driving_license',
+    label: 'Driving License',
+    phrases: ['driving license', 'driving licence', 'dl'],
+    compactPhrases: ['drivinglicense', 'drivinglicence'],
+  },
+]
 
 const STOP_WORDS = new Set([
   'what', 'is', 'my', 'the', 'for', 'and', 'give', 'me', 'still', 'are',
   'can', 'you', 'how', 'tell', 'show', 'find', 'check', 'does', 'have',
   'has', 'of', 'in', 'on', 'to', 'from', 'all', 'please', 'number', 'no',
   'details', 'detail', 'much', 'many', 'did', 'get', 'got', 'overall',
+  'about', 'with', 'this', 'that', 'when', 'where', 'which', 'was', 'were',
+  'non', 'your', 'any', 'upload', 'uploaded', 'vault', 'file', 'files',
+])
+
+const GENERIC_DOC_WORDS = new Set([
+  'certificate', 'cert', 'document', 'documents', 'doc', 'docs',
+  'marksheet', 'card', 'layer', 'receipt', 'status', 'valid',
+  'validity', 'expire', 'expired', 'expiry', 'issue', 'issued', 'date',
 ])
 
 interface IntentRule {
@@ -175,6 +332,52 @@ function tokenizeMeaningful(text: string): string[] {
   return tokenizeAll(text).filter((w) => !STOP_WORDS.has(w))
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function matchesPhrase(textLower: string, textCompact: string, phrase: string, compactPhrase?: string): boolean {
+  const pLower = phrase.toLowerCase()
+  if (/^[a-z0-9\s-]+$/i.test(pLower)) {
+    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(pLower)}($|[^\\p{L}\\p{N}])`, 'iu')
+    if (pattern.test(textLower)) return true
+  } else if (textLower.includes(pLower)) {
+    return true
+  }
+  if (compactPhrase && textCompact.includes(compactPhrase)) return true
+  return false
+}
+
+function detectCategoriesInText(text: string): CategoryDetector[] {
+  const lower = text.toLowerCase()
+  const compact = lower.replace(/[\s_-]+/g, '')
+  const matched: CategoryDetector[] = []
+
+  for (const det of CATEGORY_DETECTORS) {
+    const hit =
+      det.phrases.some((p) => matchesPhrase(lower, compact, p)) ||
+      (det.compactPhrases?.some((cp) => compact.includes(cp)) ?? false)
+    if (hit) matched.push(det)
+  }
+
+  // If "caste validity" matched, don't also treat it as a separate "caste_certificate" requirement
+  if (matched.some((d) => d.id === 'caste_validity')) {
+    return matched.filter((d) => d.id !== 'caste_certificate')
+  }
+  return matched
+}
+
+function docMatchesDetector(doc: DocumentRecord, det: CategoryDetector): boolean {
+  if (det.categoryIds?.includes(doc.category)) return true
+  const docText = `${doc.title} ${doc.customCategory || ''} ${CATEGORY_MAP[doc.category]?.label || ''}`
+  const lower = docText.toLowerCase()
+  const compact = lower.replace(/[\s_-]+/g, '')
+  return (
+    det.phrases.some((p) => matchesPhrase(lower, compact, p)) ||
+    (det.compactPhrases?.some((cp) => compact.includes(cp)) ?? false)
+  )
+}
+
 function scoreFieldForQuery(
   fieldKey: string,
   fieldValue: string,
@@ -245,6 +448,7 @@ export function queryVaultLocally(
   const qLower = query.toLowerCase()
   const meaningfulTokens = tokenizeMeaningful(query)
   const searchTokens = meaningfulTokens.length > 0 ? meaningfulTokens : tokenizeAll(query)
+  const specificTokens = searchTokens.filter((tok) => !GENERIC_DOC_WORDS.has(tok))
 
   if (docs.length === 0) {
     return {
@@ -255,20 +459,122 @@ export function queryVaultLocally(
     }
   }
 
-  const scoredDocs = docs
+  const requestedCategories = detectCategoriesInText(query)
+
+  // Check if user specifically asked about a known document type (e.g., Non-Creamy Layer, Aadhaar)
+  // that is NOT uploaded in the Vault at all — never leak an unrelated document's details.
+  if (requestedCategories.length > 0) {
+    const anyMatchesRequested = docs.some((doc) =>
+      requestedCategories.some((det) => docMatchesDetector(doc, det))
+    )
+    if (!anyMatchesRequested) {
+      const missingNames = requestedCategories.map((d) => d.label).join(' / ')
+      const availableList = docs
+        .map((d) => `${d.title} (${d.customCategory || CATEGORY_MAP[d.category]?.label || d.category})`)
+        .join(', ')
+      return {
+        summary: `${missingNames} is not uploaded in your Vault yet. Currently saved in your Vault: ${availableList}. Upload ${missingNames} in Vault first to view its details or validity.`,
+        items: [],
+        detailItems: [],
+        source: 'local',
+        missingTarget: true,
+      }
+    }
+  }
+
+  // Handle Vault inventory / expiry overview queries cleanly
+  const isInventoryQuery =
+    requestedCategories.length === 0 &&
+    /(what|which|list|show|all).*(document|documents|doc|docs|vault|uploaded|expired|expiring|renew)|(document|documents|vault).*(have|uploaded|saved|expired|valid)/i.test(
+      qLower
+    )
+  if (isInventoryQuery) {
+    const asksExpiredOnly = /\b(expired|expiring|renew|invalid|alert)\b/i.test(qLower)
+    const relevantDocs = docs
+      .map((doc) => ({
+        doc,
+        catLabel: doc.customCategory || CATEGORY_MAP[doc.category]?.label || doc.category,
+        validity: evaluateValidity(doc, referenceDate),
+      }))
+      .filter((entry) => !asksExpiredOnly || entry.validity.status !== 'valid')
+
+    if (asksExpiredOnly && relevantDocs.length === 0) {
+      return {
+        summary: `All ${docs.length} document(s) in your Vault are valid right now — none are expired or expiring soon.`,
+        items: [],
+        detailItems: [],
+        source: 'local',
+      }
+    }
+
+    const items: QueryAnswerItem[] = relevantDocs.map(({ doc, catLabel, validity }) => ({
+      docId: doc.id,
+      docTitle: doc.title,
+      categoryLabel: catLabel,
+      fieldLabel: catLabel,
+      value: doc.hasExpiry && doc.expiryDate
+        ? `${validity.reason} (Valid up to ${formatIsoToIndian(doc.expiryDate)})`
+        : validity.reason,
+      validity,
+      blocked: validity.status === 'expired',
+      highlighted: true,
+    }))
+
+    return {
+      summary: asksExpiredOnly
+        ? `Found ${items.length} document(s) needing attention in your Vault.`
+        : `You have ${docs.length} document(s) in your Vault: ${relevantDocs.map((d) => d.doc.title).join(', ')}.`,
+      items,
+      detailItems: [],
+      source: 'local',
+    }
+  }
+
+  const candidateDocs =
+    requestedCategories.length > 0
+      ? docs.filter((doc) => requestedCategories.some((det) => docMatchesDetector(doc, det)))
+      : docs
+
+  const scoredDocs = candidateDocs
     .map((doc) => {
       const catMeta = CATEGORY_MAP[doc.category]
       const catLabel = doc.customCategory || catMeta?.label || doc.category
-      const aliases = ALIAS_MAP[doc.category] ?? []
+      const titleAndCatTokens = new Set(tokenizeAll(`${doc.title} ${catLabel}`))
+      const fieldTokens = new Set(
+        tokenizeAll(
+          `${Object.keys(doc.extractedFields).join(' ')} ${Object.values(doc.extractedFields).join(' ')}`
+        )
+      )
       let score = 0
 
-      for (const alias of aliases) {
-        if (qLower.includes(alias)) score += 8
+      if (requestedCategories.some((det) => docMatchesDetector(doc, det))) {
+        score += 20
       }
 
-      const haystack = `${doc.title} ${catLabel} ${Object.keys(doc.extractedFields).join(' ')} ${Object.values(doc.extractedFields).join(' ')}`.toLowerCase()
-      for (const tok of searchTokens) {
-        if (haystack.includes(tok)) score += 2
+      for (const tok of specificTokens) {
+        if (titleAndCatTokens.has(tok)) score += 6
+        else if (fieldTokens.has(tok)) score += 4
+        else if (tok.length >= 4) {
+          for (const w of titleAndCatTokens) {
+            if (w.includes(tok)) {
+              score += 4
+              break
+            }
+          }
+        }
+      }
+
+      // Intent rule boost when user asks for a specific field (e.g., "what is my IFSC code?") without naming the document
+      for (const rule of INTENT_RULES) {
+        const triggered = rule.triggers.some((tr) =>
+          matchesPhrase(qLower, qLower.replace(/[\s_-]+/g, ''), tr)
+        )
+        if (triggered) {
+          const hasTargetField = Object.keys(doc.extractedFields).some((fk) =>
+            rule.targetKeys.includes(fk.toLowerCase())
+          )
+          if (hasTargetField) score += 10
+        }
       }
 
       return { doc, catLabel, score, validity: evaluateValidity(doc, referenceDate) }
@@ -279,7 +585,7 @@ export function queryVaultLocally(
   if (scoredDocs.length === 0) {
     return {
       summary:
-        'No matching fields found in your verified Vault documents. Try naming the document (e.g., 10th seat number, NCL validity, income certificate).',
+        'No matching fields found in your verified Vault documents. Try naming the document or field (e.g., 10th seat number, CITS certificate number, NCL validity).',
       items: [],
       detailItems: [],
       source: 'local',
@@ -454,13 +760,29 @@ export function queryVaultLocally(
 export async function queryWithGeminiFallback(
   query: string,
   docs: DocumentRecord[],
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  history: ConversationTurn[] = []
 ): Promise<QueryResponse> {
   const local = queryVaultLocally(query, docs, referenceDate)
-  if (local.items.length > 0) {
+  if (local.missingTarget) {
     return local
   }
 
+  // Send open-ended advisory/eligibility/follow-up/comparison queries to Gemini for deeper reasoning
+  const needsDeepReasoning =
+    /\b(eligible|eligibility|scholarship|mahadbt|mpsc|nsp|ssc|ibps|apply|missing|need|require|required|compare|summarize|summary|explain|ready|advice|suggest|should i|help)\b/i.test(
+      query
+    )
+
+  if (local.items.length > 0 && !needsDeepReasoning) {
+    return local
+  }
+
+  if (docs.length === 0) {
+    return local
+  }
+
+  const requestedCategories = detectCategoriesInText(query)
   const vaultContext = docs.map((d) => ({
     id: d.id,
     title: d.title,
@@ -470,27 +792,48 @@ export async function queryWithGeminiFallback(
     validity: evaluateValidity(d, referenceDate),
     fields: d.extractedFields,
   }))
+  const recentHistory = history.slice(0, 4).map((h) => ({
+    question: h.question,
+    answer: h.summary,
+    docs: h.matchedDocTitles ?? [],
+  }))
 
-  const response = await fetch('/api/ai/query', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              text: `Answer the student's question concisely using ONLY this verified Vault JSON. If a document is expired, warn them clearly.
+  let response: Response
+  try {
+    response = await fetch('/api/ai/query', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: `You are FormSarthi AI, an intelligent document & Indian/global exam/scholarship assistant.
+Think carefully and answer the user's question accurately using ONLY the verified Vault JSON below (plus Indian/exam domain knowledge for requirements/eligibility advice).
+
+STRICT RULES:
+1. NEVER return matches from an unrelated document! If the user asks about a specific document (like Non-Creamy Layer, Aadhaar, PAN, Income Certificate) that is NOT present in Vault, explicitly say it is NOT in their Vault yet and return "matches": [].
+2. Never invent document numbers, dates, or fields not present in Vault JSON.
+3. If a matching document is expired, warn clearly in "summary".
+4. Use Recent Conversation for follow-up pronouns ("it", "that certificate", "its date").
+5. Answer in the same language as the question (English, Marathi, or Hindi).
+
+Today: ${referenceDate.toISOString().slice(0, 10)}
+Recent Conversation: ${JSON.stringify(recentHistory)}
 Question: ${query}
 Vault: ${JSON.stringify(vaultContext)}
-Return JSON: {"summary": "short natural answer", "matches": [{"docId": "...", "fieldLabel": "...", "value": "..."}]}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-    }),
-  })
+Return strictly valid JSON: {"summary": "clear helpful answer", "matches": [{"docId": "...", "fieldLabel": "...", "value": "..."}]}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.15 },
+      }),
+    })
+  } catch {
+    return local
+  }
 
   if (!response.ok) return local
 
@@ -499,11 +842,22 @@ Return JSON: {"summary": "short natural answer", "matches": [{"docId": "...", "f
     const parsed = JSON.parse(data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
     const docMap = new Map(docs.map((d) => [d.id, d]))
 
+    // Guardrail: reject any AI match that contradicts an explicit requested document category
+    const allowedDocIds =
+      requestedCategories.length > 0
+        ? new Set(
+            docs
+              .filter((d) => requestedCategories.some((det) => docMatchesDetector(d, det)))
+              .map((d) => d.id)
+          )
+        : null
+
     const items: QueryAnswerItem[] = Array.isArray(parsed.matches)
       ? parsed.matches
           .map((m: { docId?: string; fieldLabel?: string; value?: string }) => {
             const doc = docMap.get(String(m.docId || ''))
             if (!doc) return null
+            if (allowedDocIds && !allowedDocIds.has(doc.id)) return null
             const validity = evaluateValidity(doc, referenceDate)
             return {
               docId: doc.id,

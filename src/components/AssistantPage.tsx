@@ -145,10 +145,18 @@ export function AssistantPage({
     setLoading(true)
     setQuery('')
     try {
+      const recentTurns = history.slice(0, 4).map((h) => ({
+        question: h.question,
+        summary: h.response.summary,
+        matchedDocTitles: Array.from(
+          new Set(h.response.items.map((i) => i.docTitle))
+        ),
+      }))
       const res = await queryWithGeminiFallback(
         trimmed,
         docs,
-        referenceDate
+        referenceDate,
+        recentTurns
       )
       onAddHistory({ question: trimmed, response: res })
       if (fromVoice && res.summary) {
@@ -370,7 +378,7 @@ export function AssistantPage({
           }}
         >
           <Send size={15} strokeWidth={1.5} />
-          {t('assistant.ask')}
+          {loading ? 'Thinking...' : t('assistant.ask')}
         </button>
       </form>
 
@@ -409,8 +417,20 @@ export function AssistantPage({
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {entry.question}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {entry.question}
+                  </span>
+                  <span
+                    className="text-[10px] px-2 py-0.5 rounded-full border"
+                    style={{
+                      backgroundColor: 'var(--bg-page)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {entry.response.source === 'gemini' ? 'AI Assistant' : 'Instant Vault'}
+                  </span>
                 </div>
                 <p className="text-sm font-medium mt-1">
                   {entry.response.summary}
