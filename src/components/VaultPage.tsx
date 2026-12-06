@@ -100,16 +100,258 @@ function BlobThumb({
   return <img src={url} alt={alt} className="w-full h-full object-cover" />
 }
 
-function DocumentViewerModal({
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a))
+  let y = Math.abs(Math.round(b))
+  while (y !== 0) {
+    const t = y
+    y = x % y
+    x = t
+  }
+  return x || 1
+}
+
+function formatRatioLabel(width: number, height: number): string {
+  if (!width || !height) return 'Unknown'
+  const d = gcd(width, height)
+  const rw = Math.round(width / d)
+  const rh = Math.round(height / d)
+  const dec = (width / height).toFixed(2)
+  if (rw <= 25 && rh <= 25) return `${rw}:${rh} (${dec}:1)`
+  return `${dec}:1`
+}
+
+function DownloadVerifyModal({
   doc,
   referenceDate,
   onClose,
+  onOpenInResizer,
 }: {
   doc: DocumentRecord
   referenceDate: Date
   onClose: () => void
+  onOpenInResizer: (docId: string) => void
 }) {
   const { t } = useTranslation()
+  const isPdf = doc.mimeType === 'application/pdf'
+  const [measuredDims, setMeasuredDims] = useState<{
+    width: number
+    height: number
+  } | null>(() =>
+    doc.originalDimensions &&
+    doc.originalDimensions.width > 0 &&
+    doc.originalDimensions.height > 0
+      ? doc.originalDimensions
+      : null
+  )
+
+  useEffect(() => {
+    if (measuredDims) return
+    let cancelled = false
+    if (isPdf) {
+      renderPdfPageToBlob(doc.originalFileBlob, 1, 1)
+        .then((r) => {
+          if (!cancelled) setMeasuredDims({ width: r.width, height: r.height })
+        })
+        .catch(() => {
+          // Leave unknown if unreadable
+        })
+    } else {
+      const url = URL.createObjectURL(doc.originalFileBlob)
+      const img = new Image()
+      img.onload = () => {
+        if (!cancelled) {
+          setMeasuredDims({ width: img.naturalWidth, height: img.naturalHeight })
+        }
+        URL.revokeObjectURL(url)
+      }
+      img.onerror = () => URL.revokeObjectURL(url)
+      img.src = url
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [doc, isPdf, measuredDims])
+
+  const evalResult = evaluateValidity(doc, referenceDate)
+  const blocked = isBlockedForExport(evalResult.status)
+  const catMeta = CATEGORY_MAP[doc.category]
+  const extLabel =
+    doc.mimeType === 'application/pdf'
+      ? 'PDF'
+      : doc.mimeType === 'image/png'
+      ? 'PNG'
+      : doc.mimeType === 'image/webp'
+      ? 'WebP'
+      : 'JPEG'
+  const sizeLabel =
+    doc.originalSizeKB >= 1024
+      ? `${(doc.originalSizeKB / 1024).toFixed(2)} MB (${doc.originalSizeKB.toFixed(1)} KB)`
+      : `${doc.originalSizeKB.toFixed(1)} KB`
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+      <div
+        className="w-full max-w-md rounded-[24px] border p-5 flex flex-col gap-4"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-12 h-12 rounded-xl border shrink-0 overflow-hidden flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--bg-raised)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <BlobThumb
+                blob={doc.originalFileBlob}
+                mimeType={doc.mimeType}
+                alt={doc.title}
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-medium truncate">
+                Verify before Download
+              </h2>
+              <p
+                className="text-xs truncate"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {doc.title}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-raised)] shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Close download check"
+          >
+            <X size={18} strokeWidth={1.65} />
+          </button>
+        </div>
+
+        <div
+          className="rounded-2xl border p-3.5 grid grid-cols-2 gap-3 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-page)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              File Size
+            </div>
+            <div className="font-medium font-mono-tabular mt-0.5">{sizeLabel}</div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Aspect Ratio
+            </div>
+            <div className="font-medium font-mono-tabular mt-0.5">
+              {measuredDims
+                ? formatRatioLabel(measuredDims.width, measuredDims.height)
+                : 'Checking...'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Dimensions
+            </div>
+            <div className="font-medium font-mono-tabular mt-0.5">
+              {measuredDims
+                ? `${measuredDims.width} × ${measuredDims.height} px`
+                : 'Checking...'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Format &amp; Category
+            </div>
+            <div className="font-medium truncate mt-0.5">
+              {extLabel} • {doc.customCategory || catMeta?.label || doc.category}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs px-1">
+          <span style={{ color: 'var(--text-secondary)' }}>
+            Validity check:
+          </span>
+          <StatusBadge status={evalResult.status} />
+        </div>
+
+        {blocked && (
+          <p className="text-xs" style={{ color: 'var(--expired)' }}>
+            This document is expired. Upload a renewed version in Vault before exporting.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            disabled={blocked}
+            onClick={() => {
+              onClose()
+              onOpenInResizer(doc.id)
+            }}
+            className="h-9 px-3 rounded-full text-xs border inline-flex items-center gap-1.5 hover:bg-[var(--bg-raised)] disabled:opacity-40"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Crop size={14} strokeWidth={1.5} />
+            Adjust Size / Ratio
+          </button>
+
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 px-3.5 rounded-full text-xs border hover:bg-[var(--bg-raised)]"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {t('verify.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={blocked}
+              onClick={() => {
+                triggerBlobDownload(doc.originalFileBlob, doc.fileName)
+                onClose()
+              }}
+              className="h-9 px-4 rounded-full text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-text)',
+              }}
+            >
+              <Download size={14} strokeWidth={1.75} />
+              Confirm &amp; {t('vault.download')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function DocumentViewerModal({
+  doc,
+  onClose,
+}: {
+  doc: DocumentRecord
+  onClose: () => void
+}) {
   const isPdf = doc.mimeType === 'application/pdf'
   const imgUrl = useBlobUrl(doc.originalFileBlob, doc.mimeType)
   const [pdfPage, setPdfPage] = useState(1)
@@ -145,58 +387,23 @@ function DocumentViewerModal({
   }, [doc, isPdf, pdfPage, currentPdfKey])
 
   const previewUrl = isPdf ? pdfRender.url : imgUrl
-  const evalResult = evaluateValidity(doc, referenceDate)
-  const blocked = isBlockedForExport(evalResult.status)
-  const catMeta = CATEGORY_MAP[doc.category]
-  const filledFields = Object.entries(doc.extractedFields).filter(
-    ([, v]) => v.trim() !== ''
-  )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4">
       <div
-        className="w-full max-w-4xl max-h-[92vh] rounded-[24px] border flex flex-col overflow-hidden"
+        className="w-full max-w-5xl max-h-[94vh] rounded-[24px] border flex flex-col overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-card)',
           borderColor: 'var(--border-strong)',
         }}
       >
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
+          className="px-4 py-3 border-b flex items-center justify-between gap-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-medium truncate">
-                {doc.title}
-              </h2>
-              <StatusBadge status={evalResult.status} />
-            </div>
-            <div
-              className="text-xs mt-0.5 flex flex-wrap items-center gap-x-2"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span>{doc.customCategory || catMeta?.label || doc.category}</span>
-              <span>•</span>
-              <span>{doc.originalSizeKB.toFixed(1)} KB</span>
-              {doc.issueDate && (
-                <>
-                  <span>•</span>
-                  <span>
-                    {t('vault.issued')} {formatIsoToIndian(doc.issueDate)}
-                  </span>
-                </>
-              )}
-              {doc.hasExpiry && doc.expiryDate && (
-                <>
-                  <span>•</span>
-                  <span style={{ color: blocked ? 'var(--expired)' : undefined }}>
-                    {t('vault.valid_up_to')} {formatIsoToIndian(doc.expiryDate)}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
+          <h2 className="text-sm sm:text-base font-medium truncate">
+            {doc.title}
+          </h2>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -228,25 +435,12 @@ function DocumentViewerModal({
             >
               <ZoomIn size={15} strokeWidth={1.65} />
             </button>
-            {!blocked && (
-              <button
-                type="button"
-                onClick={() =>
-                  triggerBlobDownload(doc.originalFileBlob, doc.fileName)
-                }
-                className="h-8 px-3 rounded-lg border text-xs font-medium hidden sm:inline-flex items-center gap-1.5 hover:bg-[var(--bg-raised)]"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <Download size={14} strokeWidth={1.65} />
-                Download
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
               className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-raised)]"
               style={{ color: 'var(--text-muted)' }}
-              aria-label="Close document preview"
+              aria-label="Close document view"
             >
               <X size={18} strokeWidth={1.65} />
             </button>
@@ -254,7 +448,7 @@ function DocumentViewerModal({
         </div>
 
         <div
-          className="flex-1 overflow-auto p-4 flex items-center justify-center min-h-[280px]"
+          className="flex-1 overflow-auto p-3 sm:p-4 flex items-center justify-center min-h-[320px]"
           style={{ backgroundColor: 'var(--bg-page)' }}
         >
           {pdfLoading ? (
@@ -269,7 +463,7 @@ function DocumentViewerModal({
               style={{
                 width: zoom === 100 ? 'auto' : `${zoom}%`,
                 maxWidth: zoom === 100 ? '100%' : 'none',
-                maxHeight: zoom === 100 ? '65vh' : 'none',
+                maxHeight: zoom === 100 ? '80vh' : 'none',
                 objectFit: 'contain',
               }}
             />
@@ -280,64 +474,36 @@ function DocumentViewerModal({
           )}
         </div>
 
-        {(isPdf && pdfPages > 1) || filledFields.length > 0 ? (
+        {isPdf && pdfPages > 1 && (
           <div
-            className="px-5 py-3 border-t flex flex-col gap-2.5"
+            className="px-4 py-2.5 border-t flex items-center justify-center gap-3 text-xs"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            {isPdf && pdfPages > 1 && (
-              <div className="flex items-center justify-center gap-3 text-xs">
-                <button
-                  type="button"
-                  disabled={pdfPage <= 1}
-                  onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
-                  <ChevronLeft size={14} />
-                  Prev
-                </button>
-                <span className="font-mono-tabular">
-                  Page {pdfPage} / {pdfPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={pdfPage >= pdfPages}
-                  onClick={() => setPdfPage((p) => Math.min(pdfPages, p + 1))}
-                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
-                  Next
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            )}
-
-            {filledFields.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                {filledFields.map(([k, v]) => (
-                  <div
-                    key={k}
-                    className="px-2.5 py-1.5 rounded-lg border truncate"
-                    style={{
-                      backgroundColor: 'var(--bg-page)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                    title={`${k}: ${v}`}
-                  >
-                    <div
-                      className="text-[10px] uppercase tracking-wider truncate"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {k.replace(/_/g, ' ')}
-                    </div>
-                    <div className="font-medium truncate">{v}</div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <button
+              type="button"
+              disabled={pdfPage <= 1}
+              onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+              className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <ChevronLeft size={14} />
+              Prev
+            </button>
+            <span className="font-mono-tabular">
+              Page {pdfPage} / {pdfPages}
+            </span>
+            <button
+              type="button"
+              disabled={pdfPage >= pdfPages}
+              onClick={() => setPdfPage((p) => Math.min(pdfPages, p + 1))}
+              className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 disabled:opacity-40"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              Next
+              <ChevronRight size={14} />
+            </button>
           </div>
-        ) : null}
+        )}
       </div>
     </div>
   )
@@ -371,6 +537,7 @@ export function VaultPage({
   const [loadingSamples, setLoadingSamples] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [viewingDoc, setViewingDoc] = useState<DocumentRecord | null>(null)
+  const [downloadingDoc, setDownloadingDoc] = useState<DocumentRecord | null>(null)
   const [draftRecord, setDraftRecord] = useState<
     | (Partial<DocumentRecord> & {
         originalFileBlob: Blob
@@ -907,6 +1074,19 @@ export function VaultPage({
 
                     <button
                       type="button"
+                      onClick={() => setDownloadingDoc(doc)}
+                      className="h-8 px-3.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-raised)]"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: blocked ? 'var(--expired)' : 'var(--text-primary)',
+                      }}
+                    >
+                      <Download size={14} strokeWidth={1.5} />
+                      {t('vault.download')}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenInResizer(doc.id)}
                       className="h-8 px-3.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-raised)]"
                       style={{
@@ -990,8 +1170,16 @@ export function VaultPage({
       {viewingDoc && (
         <DocumentViewerModal
           doc={viewingDoc}
-          referenceDate={referenceDate}
           onClose={() => setViewingDoc(null)}
+        />
+      )}
+
+      {downloadingDoc && (
+        <DownloadVerifyModal
+          doc={downloadingDoc}
+          referenceDate={referenceDate}
+          onClose={() => setDownloadingDoc(null)}
+          onOpenInResizer={onOpenInResizer}
         />
       )}
 

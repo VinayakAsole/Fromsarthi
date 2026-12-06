@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Lock, Upload } from 'lucide-react'
 import { RESIZER_PRESETS } from '../data/presets'
+import { FreeCornerCropper } from './FreeCornerCropper'
 import { useBlobUrl } from '../hooks/useBlobUrl'
 import { useTranslation } from '../i18n/I18nContext'
 import {
@@ -53,6 +54,7 @@ export function ResizerPage({
   const [crop, setCrop] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null)
+  const [cropResetNonce, setCropResetNonce] = useState(0)
 
   const [processing, setProcessing] = useState(false)
   const [result, setResult] = useState<SolveResult | null>(null)
@@ -672,19 +674,27 @@ export function ResizerPage({
                 </p>
               </div>
             ) : imageUrl ? (
-              <Cropper
-                image={imageUrl}
-                crop={crop}
-                zoom={zoom}
-                aspect={
-                  lockAspect && targetWidthPx > 0 && targetHeightPx > 0
-                    ? targetWidthPx / targetHeightPx
-                    : undefined
-                }
-                onCropChange={setCrop}
-                onZoomChange={setZoom}
-                onCropComplete={(_, areaPixels) => setCroppedAreaPixels(areaPixels)}
-              />
+              !lockAspect ? (
+                <FreeCornerCropper
+                  imageUrl={imageUrl}
+                  resetNonce={cropResetNonce}
+                  onCropComplete={setCroppedAreaPixels}
+                />
+              ) : (
+                <Cropper
+                  image={imageUrl}
+                  crop={crop}
+                  zoom={zoom}
+                  aspect={
+                    targetWidthPx > 0 && targetHeightPx > 0
+                      ? targetWidthPx / targetHeightPx
+                      : undefined
+                  }
+                  onCropChange={setCrop}
+                  onZoomChange={setZoom}
+                  onCropComplete={(_, areaPixels) => setCroppedAreaPixels(areaPixels)}
+                />
+              )
             ) : (
               <div className="p-6 text-center">
                 <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
@@ -729,29 +739,74 @@ export function ResizerPage({
           )}
 
           {imageUrl && (
-            <div className="flex items-center gap-3">
-              <span
-                className="text-xs w-12 shrink-0"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('resizer.zoom')}
-              </span>
-              <input
-                type="range"
-                min={1}
-                max={3}
-                step={0.05}
-                value={zoom}
-                onChange={(e) => setZoom(Number(e.target.value))}
-                className="flex-1 accent-[var(--accent)]"
-              />
-              <span
-                className="text-xs font-mono-tabular w-12 text-right"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {zoom.toFixed(1)}×
-              </span>
-            </div>
+            !lockAspect ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  Drag any corner or edge freely
+                  {croppedAreaPixels
+                    ? ` • Selection: ${Math.round(croppedAreaPixels.width)}×${Math.round(
+                        croppedAreaPixels.height
+                      )} px`
+                    : ''}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {croppedAreaPixels && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPresetId('custom')
+                        setUnit('px')
+                        setWidthVal(Math.max(1, Math.round(croppedAreaPixels.width)))
+                        setHeightVal(Math.max(1, Math.round(croppedAreaPixels.height)))
+                        setResult(null)
+                      }}
+                      className="h-7 px-2.5 rounded-lg border hover:bg-[var(--bg-raised)]"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Match crop size
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCropResetNonce((n) => n + 1)}
+                    className="h-7 px-2.5 rounded-lg border hover:bg-[var(--bg-raised)]"
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Full image
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <span
+                  className="text-xs w-12 shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('resizer.zoom')}
+                </span>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.05}
+                  value={zoom}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                  className="flex-1 accent-[var(--accent)]"
+                />
+                <span
+                  className="text-xs font-mono-tabular w-12 text-right"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {zoom.toFixed(1)}×
+                </span>
+              </div>
+            )
           )}
 
           {/* Live KB Gauge Output */}

@@ -17,6 +17,7 @@ import {
   type QueryResponse,
 } from '../services/queryEngine'
 import type { DocumentRecord } from '../types'
+import { AssistantPet, type PetMood } from './AssistantPet'
 import type { AppNotification } from './NotificationCenter'
 import { StatusBadge } from './StatusBadge'
 
@@ -323,6 +324,42 @@ export function AssistantPage({
           )}
         </div>
       </div>
+
+      {/* Interactive Window-Style Assistant Pet (Assistant Page Only) */}
+      {(() => {
+        const latest = history[0]?.response
+        let petMood: PetMood = 'idle'
+        let petText = 'Ready! Ask by voice or text about your Vault.'
+
+        if (listening) {
+          petMood = 'listening'
+          petText = 'Listening to your voice...'
+        } else if (loading) {
+          petMood = 'thinking'
+          petText = 'Thinking and checking your Vault...'
+        } else if (speakingIdx !== null) {
+          petMood = 'excited'
+          petText = 'Reading your answer aloud!'
+        } else if (latest) {
+          if (
+            latest.missingTarget ||
+            latest.items.some((i) => i.blocked) ||
+            latest.items.length === 0
+          ) {
+            petMood = 'concerned'
+            petText = latest.missingTarget
+              ? 'That document is not in your Vault yet.'
+              : latest.items.some((i) => i.blocked)
+              ? 'Warning: expired certificate detected!'
+              : 'Could not find a matching field — try naming the document.'
+          } else {
+            petMood = 'happy'
+            petText = `Found ${latest.items.length} verified detail(s) for you!`
+          }
+        }
+
+        return <AssistantPet mood={petMood} statusText={petText} />
+      })()}
 
       {/* Input Bar */}
       <form
