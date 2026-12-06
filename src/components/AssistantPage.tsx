@@ -17,7 +17,7 @@ import {
   type QueryResponse,
 } from '../services/queryEngine'
 import type { DocumentRecord } from '../types'
-import { AssistantPet, type PetMood } from './AssistantPet'
+import { AssistantPet } from './AssistantPet'
 import type { AppNotification } from './NotificationCenter'
 import { StatusBadge } from './StatusBadge'
 
@@ -100,7 +100,10 @@ export function AssistantPage({
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null)
   const [expandedIdx, setExpandedIdx] = useState<Record<number, boolean>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [askBurstNonce, setAskBurstNonce] = useState(0)
   const recRef = useRef<SpeechRecognitionLike | null>(null)
+  const inputFormRef = useRef<HTMLFormElement>(null)
+  const askButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     return () => {
@@ -143,6 +146,7 @@ export function AssistantPage({
   const runQuery = async (text: string, fromVoice = false) => {
     const trimmed = text.trim()
     if (!trimmed) return
+    setAskBurstNonce((n) => n + 1)
     setLoading(true)
     setQuery('')
     try {
@@ -325,44 +329,44 @@ export function AssistantPage({
         </div>
       </div>
 
-      {/* Interactive Window-Style Assistant Pet (Assistant Page Only) */}
+      {/* Floating Screen-Roaming Assistant Pet (Assistant Page Only) */}
       {(() => {
         const latest = history[0]?.response
-        let petMood: PetMood = 'idle'
-        let petText = 'Ready! Ask by voice or text about your Vault.'
+        let externalMood: 'auto' | 'listening' | 'thinking' | 'happy' | 'alert' = 'auto'
+        let alertMessage: string | null = null
 
         if (listening) {
-          petMood = 'listening'
-          petText = 'Listening to your voice...'
+          externalMood = 'listening'
         } else if (loading) {
-          petMood = 'thinking'
-          petText = 'Thinking and checking your Vault...'
-        } else if (speakingIdx !== null) {
-          petMood = 'excited'
-          petText = 'Reading your answer aloud!'
+          externalMood = 'thinking'
         } else if (latest) {
           if (
             latest.missingTarget ||
             latest.items.some((i) => i.blocked) ||
             latest.items.length === 0
           ) {
-            petMood = 'concerned'
-            petText = latest.missingTarget
-              ? 'That document is not in your Vault yet.'
-              : latest.items.some((i) => i.blocked)
-              ? 'Warning: expired certificate detected!'
-              : 'Could not find a matching field — try naming the document.'
+            externalMood = 'alert'
+            alertMessage = latest.summary
           } else {
-            petMood = 'happy'
-            petText = `Found ${latest.items.length} verified detail(s) for you!`
+            externalMood = 'happy'
           }
         }
 
-        return <AssistantPet mood={petMood} statusText={petText} />
+        return (
+          <AssistantPet
+            externalMood={externalMood}
+            alertMessage={alertMessage}
+            isWatchingInput={query.trim().length > 0}
+            askBurstNonce={askBurstNonce}
+            inputFormRef={inputFormRef}
+            askButtonRef={askButtonRef}
+          />
+        )
       })()}
 
       {/* Input Bar */}
       <form
+        ref={inputFormRef}
         onSubmit={(e) => {
           e.preventDefault()
           void runQuery(query)
@@ -406,6 +410,7 @@ export function AssistantPage({
         />
 
         <button
+          ref={askButtonRef}
           type="submit"
           disabled={loading || !query.trim()}
           className="h-9 px-4 rounded-lg text-sm font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-45"

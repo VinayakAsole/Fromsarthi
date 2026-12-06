@@ -1,409 +1,598 @@
-import { useEffect, useState } from 'react'
-import { EyeOff, Footprints, Pin, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type PetMood =
   | 'idle'
-  | 'listening'
-  | 'thinking'
   | 'happy'
-  | 'excited'
-  | 'concerned'
+  | 'thinking'
+  | 'listening'
+  | 'alert'
   | 'sleepy'
+  | 'angry'
 
 interface AssistantPetProps {
-  mood: PetMood
-  statusText: string
+  externalMood: 'auto' | 'listening' | 'thinking' | 'happy' | 'alert'
+  alertMessage: string | null
+  isWatchingInput: boolean
+  askBurstNonce: number
+  inputFormRef: React.RefObject<HTMLFormElement | null>
+  askButtonRef: React.RefObject<HTMLButtonElement | null>
 }
 
-const MOOD_PRESETS: { id: 'auto' | PetMood; label: string }[] = [
-  { id: 'auto', label: 'Auto' },
-  { id: 'happy', label: 'Happy' },
-  { id: 'thinking', label: 'Think' },
-  { id: 'listening', label: 'Listen' },
-  { id: 'concerned', label: 'Alert' },
-  { id: 'sleepy', label: 'Sleep' },
+interface Pos {
+  x: number
+  y: number
+}
+
+function clampPos(x: number, y: number): Pos {
+  if (typeof window === 'undefined') return { x: 24, y: 120 }
+  const maxX = Math.max(24, window.innerWidth - 96)
+  const maxY = Math.max(84, window.innerHeight - 135)
+  return {
+    x: Math.min(maxX, Math.max(16, Math.round(x))),
+    y: Math.min(maxY, Math.max(76, Math.round(y))),
+  }
+}
+
+function pickRandomScreenPos(): Pos {
+  if (typeof window === 'undefined') return { x: 40, y: 140 }
+  const maxX = Math.max(40, window.innerWidth - 110)
+  const maxY = Math.max(96, window.innerHeight - 150)
+  return {
+    x: Math.round(24 + Math.random() * (maxX - 24)),
+    y: Math.round(80 + Math.random() * (maxY - 80)),
+  }
+}
+
+const RANDOM_IDLE_MOODS: PetMood[] = [
+  'idle',
+  'happy',
+  'sleepy',
+  'idle',
+  'happy',
+  'angry',
+  'sleepy',
 ]
 
-const MOOD_STATUS: Record<PetMood, string> = {
-  idle: 'Ready! Ask me anything about your Vault.',
-  listening: 'Listening carefully to your voice...',
-  thinking: 'Thinking & scanning your Vault...',
-  happy: 'Found it! You can copy or inspect details below.',
-  excited: 'Yay! Ready whenever you want to search or ask!',
-  concerned: 'Notice: missing or expired document detected.',
-  sleepy: 'Zzz... cozy standby. Tap me anytime!',
-}
+export function AssistantPet({
+  externalMood,
+  alertMessage,
+  isWatchingInput,
+  askBurstNonce,
+  inputFormRef,
+  askButtonRef,
+}: AssistantPetProps) {
+  const [pos, setPos] = useState<Pos>(() =>
+    typeof window !== 'undefined'
+      ? clampPos(window.innerWidth - 110, 120)
+      : { x: 220, y: 120 }
+  )
+  const [fastMove, setFastMove] = useState(false)
+  const [randomMood, setRandomMood] = useState<PetMood>('idle')
+  const [headbutting, setHeadbutting] = useState(false)
+  const [tapMood, setTapMood] = useState<PetMood | null>(null)
+  const [dismissedAlertNonce, setDismissedAlertNonce] = useState<number>(0)
+  const [dragging, setDragging] = useState(false)
 
-export function AssistantPet({ mood, statusText }: AssistantPetProps) {
-  const [hidden, setHidden] = useState(false)
-  const [roaming, setRoaming] = useState(true)
-  const [overrideMood, setOverrideMood] = useState<'auto' | PetMood>('auto')
-  const [pettedBurst, setPettedBurst] = useState(false)
+  const pokeCountRef = useRef(0)
+  const pokeResetTimerRef = useRef<number | null>(null)
+  const dragOffsetRef = useRef<{
+    dx: number
+    dy: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
+  const lastAskNonceRef = useRef(askBurstNonce)
+  const prevAlertMsgRef = useRef<string | null>(null)
+  const [alertNonce, setAlertNonce] = useState(0)
 
+  // Headbutt "head throw" action onto Ask button when user clicks Ask
   useEffect(() => {
-    if (!pettedBurst) return
-    const timer = window.setTimeout(() => setPettedBurst(false), 1600)
-    return () => window.clearTimeout(timer)
-  }, [pettedBurst])
+    if (askBurstNonce === lastAskNonceRef.current) return
+    lastAskNonceRef.current = askBurstNonce
 
-  const activeMood: PetMood = pettedBurst
-    ? 'excited'
-    : overrideMood === 'auto'
-    ? mood
-    : overrideMood
+    const rect = askButtonRef.current?.getBoundingClientRect()
+    const target = rect
+      ? clampPos(rect.left + rect.width * 0.5 - 32, rect.top - 56)
+      : pos
 
-  const bubbleMessage =
-    pettedBurst
-      ? 'Hehe! Tap Ask or Mic anytime!'
-      : overrideMood !== 'auto'
-      ? MOOD_STATUS[overrideMood]
-      : statusText || MOOD_STATUS[activeMood]
+    const frame = requestAnimationFrame(() => {
+      setFastMove(true)
+      setPos(target)
+      setHeadbutting(true)
+    })
 
-  const canGlide =
-    roaming &&
-    !pettedBurst &&
-    (activeMood === 'idle' || activeMood === 'sleepy')
+    const endTimer = window.setTimeout(() => {
+      setHeadbutting(false)
+      setFastMove(false)
+    }, 620)
 
-  if (hidden) {
-    return (
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setHidden(false)}
-          className="h-7 px-3 rounded-full text-xs border inline-flex items-center gap-1.5 hover:bg-[var(--bg-raised)]"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-          Show Sarthi Pet
-        </button>
-      </div>
-    )
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(endTimer)
+    }
+  }, [askBurstNonce, askButtonRef, pos])
+
+  // Track alert/reply changes so dismissed alerts reopen only on new answers
+  useEffect(() => {
+    if (alertMessage && alertMessage !== prevAlertMsgRef.current) {
+      prevAlertMsgRef.current = alertMessage
+      const frame = requestAnimationFrame(() => setAlertNonce((n) => n + 1))
+      return () => cancelAnimationFrame(frame)
+    }
+    if (!alertMessage) {
+      prevAlertMsgRef.current = null
+    }
+  }, [alertMessage])
+
+  // Move pet beside input bar / mic whenever listening or typing a question
+  useEffect(() => {
+    if ((!isWatchingInput && externalMood !== 'listening') || headbutting || dragging) {
+      return
+    }
+    const rect = inputFormRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const target = clampPos(rect.right - 84, rect.top - 64)
+    const frame = requestAnimationFrame(() => {
+      setFastMove(true)
+      setPos(target)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isWatchingInput, externalMood, headbutting, dragging, inputFormRef])
+
+  // Screen-wide free roaming + random emotion engine while idle
+  useEffect(() => {
+    const busy =
+      headbutting ||
+      dragging ||
+      isWatchingInput ||
+      externalMood === 'listening' ||
+      externalMood === 'thinking' ||
+      Boolean(tapMood)
+    if (busy) return
+
+    const stepRoam = () => {
+      setFastMove(false)
+      setPos(pickRandomScreenPos())
+      const next =
+        RANDOM_IDLE_MOODS[Math.floor(Math.random() * RANDOM_IDLE_MOODS.length)]
+      setRandomMood(next)
+    }
+
+    const firstTimer = window.setTimeout(stepRoam, 2200)
+    const timer = window.setInterval(stepRoam, 4800)
+
+    return () => {
+      window.clearTimeout(firstTimer)
+      window.clearInterval(timer)
+    }
+  }, [headbutting, dragging, isWatchingInput, externalMood, tapMood])
+
+  // Keep pet inside viewport on resize
+  useEffect(() => {
+    const onResize = () => setPos((p) => clampPos(p.x, p.y))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const triggerPokeReaction = useCallback(() => {
+    pokeCountRef.current += 1
+    if (pokeResetTimerRef.current) window.clearTimeout(pokeResetTimerRef.current)
+    pokeResetTimerRef.current = window.setTimeout(() => {
+      pokeCountRef.current = 0
+      setTapMood(null)
+    }, 3200)
+
+    if (pokeCountRef.current >= 3) {
+      setTapMood('angry')
+    } else {
+      setTapMood('happy')
+    }
+  }, [])
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragOffsetRef.current = {
+      dx: e.clientX - pos.x,
+      dy: e.clientY - pos.y,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    }
+    setDragging(true)
+    setFastMove(true)
   }
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragOffsetRef.current
+    if (!d) return
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 6) {
+      d.moved = true
+    }
+    setPos(clampPos(e.clientX - d.dx, e.clientY - d.dy))
+  }
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragOffsetRef.current
+    if (!d) return
+    dragOffsetRef.current = null
+    setDragging(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (!d.moved) {
+      triggerPokeReaction()
+    }
+  }
+
+  const activeMood: PetMood = tapMood
+    ? tapMood
+    : externalMood === 'thinking'
+    ? 'thinking'
+    : externalMood === 'listening' || isWatchingInput
+    ? 'listening'
+    : externalMood === 'alert'
+    ? 'alert'
+    : externalMood === 'happy'
+    ? 'happy'
+    : randomMood
+
+  const showAlertBubble =
+    activeMood === 'alert' &&
+    Boolean(alertMessage) &&
+    dismissedAlertNonce !== alertNonce
+
+  const animClass = headbutting
+    ? 'pet-anim-headbutt'
+    : `pet-anim-${activeMood}`
+
+  const isAngry = activeMood === 'angry'
+  const isSleeping = activeMood === 'sleepy' && !headbutting
+  const shellStroke = isAngry ? '#ef4444' : '#38bdf8'
+  const shellFill = isAngry ? '#7f1d1d' : '#11192e'
+  const faceFill = isAngry ? '#450a0a' : '#0b1120'
+  const earFill = isAngry ? '#dc2626' : '#1d4ed8'
+  const eyeColor = isAngry ? '#fca5a5' : activeMood === 'alert' ? '#fbbf24' : '#38bdf8'
 
   return (
     <div
-      className="rounded-2xl border px-3.5 py-2.5 flex flex-col gap-2 overflow-hidden"
-      style={{
-        backgroundColor: 'var(--bg-card)',
-        borderColor:
-          activeMood === 'concerned'
-            ? 'color-mix(in srgb, var(--expiring) 45%, transparent)'
-            : activeMood === 'listening' || activeMood === 'thinking'
-            ? 'var(--accent)'
-            : 'var(--border-hairline)',
-      }}
+      className="fixed inset-0 pointer-events-none z-40 overflow-hidden"
+      aria-hidden="false"
     >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className={roaming ? 'w-24 shrink-0 flex items-center' : 'shrink-0'}>
-            <div className={canGlide ? 'pet-roaming shrink-0' : 'shrink-0'}>
-            <button
-              type="button"
-              onClick={() => setPettedBurst(true)}
-              aria-label="Sarthi Assistant Pet — tap to interact"
-              title="Tap Sarthi Pet!"
-              className={`relative w-12 h-12 flex items-center justify-center focus:outline-none select-none cursor-pointer pet-anim-${activeMood}`}
+      <div
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        role="button"
+        tabIndex={-1}
+        aria-label="Sarthi companion pet"
+        className="pointer-events-auto absolute top-0 left-0 select-none cursor-grab active:cursor-grabbing"
+        style={{
+          transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
+          transition: dragging
+            ? 'none'
+            : fastMove
+            ? 'transform 0.48s cubic-bezier(0.22, 1, 0.36, 1)'
+            : 'transform 2.6s cubic-bezier(0.25, 1, 0.5, 1)',
+          willChange: 'transform',
+          touchAction: 'none',
+        }}
+      >
+        {/* Floating Confusion Alert Notification right above Pet */}
+        {showAlertBubble && alertMessage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setDismissedAlertNonce(alertNonce)
+            }}
+            className="absolute bottom-full mb-1.5 right-0 w-56 rounded-2xl border px-3 py-2 text-left text-[11px] leading-snug shadow-lg pointer-events-auto"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--expiring)',
+              color: 'var(--text-primary)',
+            }}
+            title="Tap to dismiss"
+          >
+            <div
+              className="font-semibold flex items-center justify-between gap-1"
+              style={{ color: 'var(--expiring)' }}
             >
-              {/* Listening pulse halo */}
-              {activeMood === 'listening' && (
-                <span
-                  className="absolute inset-0 rounded-full animate-ping opacity-30"
-                  style={{ backgroundColor: '#38bdf8' }}
-                />
-              )}
-
-              {/* Sleepy zZz badge */}
-              {activeMood === 'sleepy' && (
-                <span
-                  className="absolute -top-1 -right-1 text-[10px] font-bold pet-zzz-float pointer-events-none"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  zZ
-                </span>
-              )}
-
-              {/* Thinking dots */}
-              {activeMood === 'thinking' && (
-                <span
-                  className="absolute -top-1.5 right-0 px-1 rounded-full text-[10px] font-bold animate-bounce pointer-events-none"
-                  style={{
-                    backgroundColor: 'var(--bg-navy)',
-                    color: '#38bdf8',
-                  }}
-                >
-                  •••
-                </span>
-              )}
-
-              {/* Crisp Lightweight Vector Mascot (Zero-Lag SVG) */}
-              <svg
-                width="44"
-                height="44"
-                viewBox="0 0 64 64"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                {/* Antenna */}
-                <line
-                  x1="32"
-                  y1="10"
-                  x2="32"
-                  y2="17"
-                  stroke="#38bdf8"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                />
-                <circle
-                  cx="32"
-                  cy="8"
-                  r="4"
-                  fill={
-                    activeMood === 'concerned'
-                      ? '#f59e0b'
-                      : activeMood === 'happy' || activeMood === 'excited'
-                      ? '#4ade80'
-                      : '#38bdf8'
-                  }
-                />
-
-                {/* Ears */}
-                <rect x="7" y="27" width="6" height="12" rx="3" fill="#1d4ed8" />
-                <rect x="51" y="27" width="6" height="12" rx="3" fill="#1d4ed8" />
-
-                {/* Head Shell */}
-                <rect
-                  x="12"
-                  y="16"
-                  width="40"
-                  height="34"
-                  rx="15"
-                  fill="#11192e"
-                  stroke="#38bdf8"
-                  strokeWidth="2.4"
-                />
-
-                {/* Face Screen */}
-                <rect x="17" y="22" width="30" height="22" rx="9" fill="#0b1120" />
-
-                {/* Rosy Cheeks when Happy / Excited */}
-                {(activeMood === 'happy' || activeMood === 'excited') && (
-                  <>
-                    <circle cx="21" cy="36" r="2.4" fill="#fb7185" opacity="0.7" />
-                    <circle cx="43" cy="36" r="2.4" fill="#fb7185" opacity="0.7" />
-                  </>
-                )}
-
-                {/* Eyes by Emotion */}
-                {activeMood === 'happy' || activeMood === 'excited' ? (
-                  <>
-                    <path
-                      d="M21 32 Q24 27 27 32"
-                      stroke="#38bdf8"
-                      strokeWidth="2.6"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M37 32 Q40 27 43 32"
-                      stroke="#38bdf8"
-                      strokeWidth="2.6"
-                      strokeLinecap="round"
-                    />
-                  </>
-                ) : activeMood === 'sleepy' ? (
-                  <>
-                    <path
-                      d="M21 32 Q24 34.5 27 32"
-                      stroke="#94a3b8"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M37 32 Q40 34.5 43 32"
-                      stroke="#94a3b8"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                    />
-                  </>
-                ) : activeMood === 'concerned' ? (
-                  <>
-                    <line
-                      x1="20"
-                      y1="27"
-                      x2="27"
-                      y2="29"
-                      stroke="#fbbf24"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                    <line
-                      x1="44"
-                      y1="27"
-                      x2="37"
-                      y2="29"
-                      stroke="#fbbf24"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="24" cy="32" r="2.6" fill="#fbbf24" />
-                    <circle cx="40" cy="32" r="2.6" fill="#fbbf24" />
-                  </>
-                ) : activeMood === 'thinking' ? (
-                  <>
-                    <circle cx="24" cy="31" r="2.6" fill="#38bdf8" />
-                    <rect
-                      x="37"
-                      y="30"
-                      width="6"
-                      height="2.5"
-                      rx="1.2"
-                      fill="#38bdf8"
-                    />
-                  </>
-                ) : (
-                  <g className="pet-eye-blink">
-                    <circle
-                      cx="24"
-                      cy="31"
-                      r={activeMood === 'listening' ? '3.3' : '2.8'}
-                      fill="#38bdf8"
-                    />
-                    <circle
-                      cx="40"
-                      cy="31"
-                      r={activeMood === 'listening' ? '3.3' : '2.8'}
-                      fill="#38bdf8"
-                    />
-                    <circle cx="25" cy="30" r="1" fill="#ffffff" />
-                    <circle cx="41" cy="30" r="1" fill="#ffffff" />
-                  </g>
-                )}
-
-                {/* Mouth by Emotion */}
-                {activeMood === 'happy' || activeMood === 'excited' ? (
-                  <path
-                    d="M27 37 Q32 42 37 37"
-                    stroke="#38bdf8"
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                  />
-                ) : activeMood === 'concerned' ? (
-                  <path
-                    d="M28 39 Q32 36 36 39"
-                    stroke="#fbbf24"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                  />
-                ) : activeMood === 'listening' ? (
-                  <ellipse cx="32" cy="38" rx="2.8" ry="2.2" fill="#38bdf8" />
-                ) : activeMood === 'sleepy' ? (
-                  <line
-                    x1="29"
-                    y1="38"
-                    x2="35"
-                    y2="38"
-                    stroke="#94a3b8"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                ) : (
-                  <path
-                    d="M28 37.5 Q32 40.5 36 37.5"
-                    stroke="#38bdf8"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                  />
-                )}
-
-                {/* Cute Little Feet */}
-                <rect x="21" y="51" width="8" height="4" rx="2" fill="#1d4ed8" />
-                <rect x="35" y="51" width="8" height="4" rx="2" fill="#1d4ed8" />
-              </svg>
-            </button>
-          </div>
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-medium">Sarthi Pet</span>
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded-full capitalize"
-                style={{
-                  backgroundColor: 'var(--bg-raised)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                {activeMood}
-              </span>
+              <span>?! Wait — Check this</span>
+              <span className="text-[10px] opacity-70">×</span>
             </div>
-            <p
-              className="text-xs truncate mt-0.5"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {bubbleMessage}
-            </p>
-          </div>
-        </div>
-
-        {/* Mini Engine Controls: Roam/Dock + Hide */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setRoaming((r) => !r)}
-            className="h-7 px-2 rounded-lg border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-raised)]"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: roaming ? 'var(--accent)' : 'var(--text-muted)',
-            }}
-            title={roaming ? 'Switch to docked position' : 'Enable roaming animation'}
-          >
-            {roaming ? <Footprints size={12} /> : <Pin size={12} />}
-            <span className="hidden sm:inline">{roaming ? 'Roam' : 'Dock'}</span>
+            <div className="mt-0.5 line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
+              {alertMessage}
+            </div>
           </button>
-          <button
-            type="button"
-            onClick={() => setHidden(true)}
-            className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-raised)]"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-muted)',
-            }}
-            aria-label="Hide Sarthi Pet"
-            title="Hide pet"
-          >
-            <EyeOff size={12} />
-          </button>
-        </div>
-      </div>
+        )}
 
-      {/* Interactive Emotion Switcher */}
-      <div className="flex flex-wrap items-center gap-1 pt-0.5">
-        {MOOD_PRESETS.map((m) => {
-          const active = overrideMood === m.id && !pettedBurst
-          return (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => {
-                setPettedBurst(false)
-                setOverrideMood(m.id)
-              }}
-              className="h-6 px-2 rounded-full text-[11px] border transition-colors"
-              style={{
-                backgroundColor: active ? 'var(--bg-navy)' : 'var(--bg-page)',
-                borderColor: active
-                  ? 'var(--bg-navy)'
-                  : 'var(--border-hairline)',
-                color: active ? '#ffffff' : 'var(--text-muted)',
-              }}
+        <div className={`relative w-16 h-16 flex items-center justify-center ${animClass}`}>
+          {/* Headbutt Spark */}
+          {headbutting && (
+            <span
+              className="absolute -bottom-1 right-1 text-sm font-bold pointer-events-none"
+              style={{ color: '#facc15' }}
             >
-              {m.label}
-            </button>
-          )
-        })}
+              ✦
+            </span>
+          )}
+
+          {/* Happy Dance Music Notes */}
+          {activeMood === 'happy' && !headbutting && (
+            <>
+              <span
+                className="absolute -top-2 -left-1 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#4ade80' }}
+              >
+                ♪
+              </span>
+              <span
+                className="absolute -top-3 right-0 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#38bdf8', animationDelay: '0.7s' }}
+              >
+                ♫
+              </span>
+            </>
+          )}
+
+          {/* Thinking Orbit Sparkles */}
+          {activeMood === 'thinking' && !headbutting && (
+            <span
+              className="absolute -top-2 right-0 px-1.5 py-0.5 rounded-full text-[9px] font-bold pointer-events-none shadow"
+              style={{ backgroundColor: 'var(--bg-navy)', color: '#38bdf8' }}
+            >
+              •••
+            </span>
+          )}
+
+          {/* Confused / Alert Floating Marks */}
+          {activeMood === 'alert' && !headbutting && (
+            <>
+              <span
+                className="absolute -top-2 left-1 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#f59e0b' }}
+              >
+                ?
+              </span>
+              <span
+                className="absolute -top-3 right-1 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#ef4444', animationDelay: '0.5s' }}
+              >
+                !
+              </span>
+            </>
+          )}
+
+          {/* Listening Cyan Pulse */}
+          {activeMood === 'listening' && !headbutting && (
+            <span
+              className="absolute inset-1 rounded-full animate-ping opacity-25 pointer-events-none"
+              style={{ backgroundColor: '#38bdf8' }}
+            />
+          )}
+
+          {/* Angry Grumpy Steam Puffs */}
+          {isAngry && !headbutting && (
+            <>
+              <span
+                className="absolute -top-2 left-0 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#ef4444' }}
+              >
+                ♨
+              </span>
+              <span
+                className="absolute -top-3 right-1 text-xs font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#f97316', animationDelay: '0.5s' }}
+              >
+                💢
+              </span>
+            </>
+          )}
+
+          {/* Sleepy z Z z */}
+          {isSleeping && (
+            <>
+              <span
+                className="absolute -top-1 right-1 text-[11px] font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#60a5fa' }}
+              >
+                zZ
+              </span>
+              <span
+                className="absolute -top-3 right-4 text-[9px] font-bold pet-fx-float pointer-events-none"
+                style={{ color: '#93c5fd', animationDelay: '0.9s' }}
+              >
+                z
+              </span>
+            </>
+          )}
+
+          {/* SVG Mascot (Bed + Full Blanket when Sleeping, Standing Cute Bot otherwise) */}
+          {isSleeping ? (
+            <svg
+              width="66"
+              height="66"
+              viewBox="0 0 72 72"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              style={{ filter: 'drop-shadow(0 6px 10px rgba(15, 23, 42, 0.22))' }}
+            >
+              {/* Cozy Bed Frame & Headboard */}
+              <rect x="6" y="28" width="6" height="30" rx="3" fill="#78350f" />
+              <rect x="60" y="38" width="6" height="20" rx="3" fill="#78350f" />
+              <rect x="8" y="48" width="56" height="8" rx="3" fill="#92400e" />
+
+              {/* Soft White Pillow */}
+              <rect x="13" y="34" width="22" height="12" rx="6" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.5" />
+
+              {/* Pet Head Resting Cozy on Pillow */}
+              <rect
+                x="15"
+                y="24"
+                width="26"
+                height="21"
+                rx="9"
+                fill="#11192e"
+                stroke="#38bdf8"
+                strokeWidth="2"
+              />
+              <rect x="18" y="28" width="20" height="14" rx="6" fill="#0b1120" />
+              {/* Closed Peaceful Eyes */}
+              <path d="M21 34 Q23.5 36.5 26 34" stroke="#93c5fd" strokeWidth="2" strokeLinecap="round" />
+              <path d="M30 34 Q32.5 36.5 35 34" stroke="#93c5fd" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="20.5" cy="36.5" r="1.5" fill="#fb7185" opacity="0.5" />
+              <circle cx="35.5" cy="36.5" r="1.5" fill="#fb7185" opacity="0.5" />
+
+              {/* Full Blanket Covering Body Completely up to Chin */}
+              <path
+                d="M20 38 C28 35, 52 35, 62 39 L62 50 C62 52, 60 53, 58 53 L14 53 C12 53, 12 49, 14 44 C16 40, 18 39, 20 38 Z"
+                fill="#2563eb"
+                stroke="#60a5fa"
+                strokeWidth="1.8"
+              />
+              {/* Blanket Fold & Stars Pattern */}
+              <path d="M18 41 C28 38, 48 39, 60 41" stroke="#bfdbfe" strokeWidth="2.5" strokeLinecap="round" />
+              <circle cx="34" cy="46" r="1.6" fill="#fde047" opacity="0.85" />
+              <circle cx="46" cy="45" r="1.3" fill="#fde047" opacity="0.85" />
+              <circle cx="54" cy="48" r="1.5" fill="#bfdbfe" opacity="0.85" />
+            </svg>
+          ) : (
+            <svg
+              width="60"
+              height="60"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              style={{ filter: 'drop-shadow(0 6px 10px rgba(15, 23, 42, 0.24))' }}
+            >
+              {/* Antenna */}
+              <line
+                x1="32"
+                y1="9"
+                x2="32"
+                y2="16"
+                stroke={shellStroke}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <circle
+                cx="32"
+                cy="7"
+                r="4"
+                fill={
+                  isAngry
+                    ? '#ef4444'
+                    : activeMood === 'alert'
+                    ? '#f59e0b'
+                    : activeMood === 'happy'
+                    ? '#4ade80'
+                    : '#38bdf8'
+                }
+              />
+
+              {/* Ears */}
+              <rect x="7" y="27" width="6" height="12" rx="3" fill={earFill} />
+              <rect x="51" y="27" width="6" height="12" rx="3" fill={earFill} />
+
+              {/* Head / Body Shell */}
+              <rect
+                x="12"
+                y="16"
+                width="40"
+                height="34"
+                rx="15"
+                fill={shellFill}
+                stroke={shellStroke}
+                strokeWidth="2.5"
+              />
+
+              {/* Face Screen */}
+              <rect x="17" y="22" width="30" height="22" rx="9" fill={faceFill} />
+
+              {/* Rosy / Angry Cheeks */}
+              {(activeMood === 'happy' || isAngry) && (
+                <>
+                  <circle
+                    cx="20.5"
+                    cy="36.5"
+                    r="2.6"
+                    fill={isAngry ? '#ef4444' : '#fb7185'}
+                    opacity={isAngry ? '0.9' : '0.75'}
+                  />
+                  <circle
+                    cx="43.5"
+                    cy="36.5"
+                    r="2.6"
+                    fill={isAngry ? '#ef4444' : '#fb7185'}
+                    opacity={isAngry ? '0.9' : '0.75'}
+                  />
+                </>
+              )}
+
+              {/* Eyes */}
+              {activeMood === 'happy' ? (
+                <>
+                  <path d="M20.5 32 Q24 26.5 27.5 32" stroke="#38bdf8" strokeWidth="2.8" strokeLinecap="round" />
+                  <path d="M36.5 32 Q40 26.5 43.5 32" stroke="#38bdf8" strokeWidth="2.8" strokeLinecap="round" />
+                </>
+              ) : isAngry ? (
+                <>
+                  <line x1="20" y1="26" x2="27" y2="30" stroke="#fca5a5" strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="44" y1="26" x2="37" y2="30" stroke="#fca5a5" strokeWidth="2.4" strokeLinecap="round" />
+                  <circle cx="24" cy="32.5" r="2.7" fill="#ef4444" />
+                  <circle cx="40" cy="32.5" r="2.7" fill="#ef4444" />
+                </>
+              ) : activeMood === 'alert' ? (
+                <>
+                  <line x1="20" y1="26" x2="26.5" y2="28.5" stroke="#fbbf24" strokeWidth="2.1" strokeLinecap="round" />
+                  <line x1="44" y1="28.5" x2="37.5" y2="26.5" stroke="#fbbf24" strokeWidth="2.1" strokeLinecap="round" />
+                  <circle cx="23.5" cy="32" r="3.1" fill="#fbbf24" />
+                  <circle cx="40" cy="32" r="2.3" fill="#fbbf24" />
+                </>
+              ) : activeMood === 'thinking' ? (
+                <>
+                  <circle cx="24" cy="30" r="2.8" fill="#38bdf8" />
+                  <rect x="37" y="29" width="6" height="2.6" rx="1.3" fill="#38bdf8" />
+                </>
+              ) : activeMood === 'listening' ? (
+                /* Eyes shift toward left/down watching user's input/mic */
+                <g>
+                  <circle cx="23" cy="32.5" r="3.2" fill="#38bdf8" />
+                  <circle cx="38.5" cy="32.5" r="3.2" fill="#38bdf8" />
+                  <circle cx="22" cy="32.5" r="1.2" fill="#ffffff" />
+                  <circle cx="37.5" cy="32.5" r="1.2" fill="#ffffff" />
+                </g>
+              ) : (
+                <g className="pet-eye-blink">
+                  <circle cx="24" cy="31" r="2.9" fill={eyeColor} />
+                  <circle cx="40" cy="31" r="2.9" fill={eyeColor} />
+                  <circle cx="25" cy="30" r="1" fill="#ffffff" />
+                  <circle cx="41" cy="30" r="1" fill="#ffffff" />
+                </g>
+              )}
+
+              {/* Mouth */}
+              {activeMood === 'happy' ? (
+                <path d="M26.5 37 Q32 42.5 37.5 37" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
+              ) : isAngry ? (
+                <path d="M26.5 40.5 Q32 35.5 37.5 40.5" stroke="#fca5a5" strokeWidth="2.4" strokeLinecap="round" />
+              ) : activeMood === 'alert' ? (
+                <path d="M27.5 39 Q30 37 32.5 39 Q35 41 37 38.5" stroke="#fbbf24" strokeWidth="2.1" strokeLinecap="round" />
+              ) : activeMood === 'listening' ? (
+                <ellipse cx="32" cy="38" rx="2.6" ry="2.2" fill="#38bdf8" />
+              ) : (
+                <path d="M28 37.5 Q32 40.5 36 37.5" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round" />
+              )}
+
+              {/* Cute Little Feet */}
+              <rect x="21" y="51" width="8" height="4" rx="2" fill={earFill} />
+              <rect x="35" y="51" width="8" height="4" rx="2" fill={earFill} />
+            </svg>
+          )}
+        </div>
       </div>
     </div>
   )
