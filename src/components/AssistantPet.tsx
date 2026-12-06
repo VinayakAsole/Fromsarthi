@@ -23,6 +23,9 @@ interface Pos {
   y: number
 }
 
+const EMOTION_INTERVAL_MS = 10_000
+const INACTIVITY_SLEEP_MS = 10_000
+
 function clampPos(x: number, y: number): Pos {
   if (typeof window === 'undefined') return { x: 24, y: 120 }
   const maxX = Math.max(24, window.innerWidth - 96)
@@ -43,15 +46,8 @@ function pickRandomScreenPos(): Pos {
   }
 }
 
-const RANDOM_IDLE_MOODS: PetMood[] = [
-  'idle',
-  'happy',
-  'sleepy',
-  'idle',
-  'happy',
-  'angry',
-  'sleepy',
-]
+// Calm natural moods while active (never randomly angry unless irritated)
+const CALM_ROAM_MOODS: PetMood[] = ['idle', 'idle', 'happy']
 
 export function AssistantPet({
   externalMood,
@@ -66,8 +62,11 @@ export function AssistantPet({
       ? clampPos(window.innerWidth - 110, 120)
       : { x: 220, y: 120 }
   )
+  const [facingLeft, setFacingLeft] = useState(false)
   const [fastMove, setFastMove] = useState(false)
-  const [randomMood, setRandomMood] = useState<PetMood>('idle')
+  const [roamMood, setRoamMood] = useState<PetMood>('idle')
+  const [replyMoodActive, setReplyMoodActive] = useState(false)
+  const [asleepFromIdle, setAsleepFromIdle] = useState(false)
   const [headbutting, setHeadbutting] = useState(false)
   const [tapMood, setTapMood] = useState<PetMood | null>(null)
   const [dismissedAlertNonce, setDismissedAlertNonce] = useState<number>(0)
@@ -75,6 +74,7 @@ export function AssistantPet({
 
   const pokeCountRef = useRef(0)
   const pokeResetTimerRef = useRef<number | null>(null)
+  const sleepTimerRef = useRef<number | null>(null)
   const dragOffsetRef = useRef<{
     dx: number
     dy: number
@@ -85,6 +85,77 @@ export function AssistantPet({
   const lastAskNonceRef = useRef(askBurstNonce)
   const prevAlertMsgRef = useRef<string | null>(null)
   const [alertNonce, setAlertNonce] = useState(0)
+
+  const moveTo = useCallback((next: Pos, quick = false) => {
+    setFastMove(quick)
+    setPos((prev) => {
+      if (Math.abs(next.x - prev.x) > 8) {
+        setFacingLeft(next.x < prev.x)
+      }
+      return next
+    })
+  }, [])
+
+  // Show reply mood (happy / alert) cleanly for 10 seconds, then return to calm roam
+  useEffect(() => {
+    if (externalMood !== 'happy' && externalMood !== 'alert') {
+      const frame = requestAnimationFrame(() => setReplyMoodActive(false))
+      return () => cancelAnimationFrame(frame)
+    }
+    const frame = requestAnimationFrame(() => setReplyMoodActive(true))
+    const calmTimer = window.setTimeout(
+      () => setReplyMoodActive(false),
+      EMOTION_INTERVAL_MS
+    )
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(calmTimer)
+    }
+  }, [externalMood, alertMessage])
+
+  // Global screen inactivity tracker: if no action anywhere for 10 seconds, go to sleep in bed
+  useEffect(() => {
+    const busy =
+      isWatchingInput ||
+      externalMood === 'listening' ||
+      externalMood === 'thinking' ||
+      headbutting ||
+      dragging
+
+    const armSleepTimer = () => {
+      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
+      setAsleepFromIdle(false)
+      if (!busy) {
+        sleepTimerRef.current = window.setTimeout(() => {
+          setAsleepFromIdle(true)
+        }, INACTIVITY_SLEEP_MS)
+      }
+    }
+
+    const frame = requestAnimationFrame(armSleepTimer)
+
+    const onUserActivity = () => {
+      armSleepTimer()
+    }
+
+    const events: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'wheel',
+    ]
+    for (const ev of events) {
+      window.addEventListener(ev, onUserActivity, { passive: true })
+    }
+
+    return () => {
+      cancelAnimationFrame(frame)
+      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
+      for (const ev of events) {
+        window.removeEventListener(ev, onUserActivity)
+      }
+    }
+  }, [isWatchingInput, externalMood, headbutting, dragging])
 
   // Headbutt "head throw" action onto Ask button when user clicks Ask
   useEffect(() => {
@@ -97,8 +168,8 @@ export function AssistantPet({
       : pos
 
     const frame = requestAnimationFrame(() => {
-      setFastMove(true)
-      setPos(target)
+      setAsleepFromIdle(false)
+      moveTo(target, true)
       setHeadbutting(true)
     })
 
@@ -111,7 +182,7 @@ export function AssistantPet({
       cancelAnimationFrame(frame)
       window.clearTimeout(endTimer)
     }
-  }, [askBurstNonce, askButtonRef, pos])
+  }, [askBurstNonce, askButtonRef, moveTo, pos])
 
   // Track alert/reply changes so dismissed alerts reopen only on new answers
   useEffect(() => {
@@ -134,17 +205,18 @@ export function AssistantPet({
     if (!rect) return
     const target = clampPos(rect.right - 84, rect.top - 64)
     const frame = requestAnimationFrame(() => {
-      setFastMove(true)
-      setPos(target)
+      setAsleepFromIdle(false)
+      moveTo(target, true)
     })
     return () => cancelAnimationFrame(frame)
-  }, [isWatchingInput, externalMood, headbutting, dragging, inputFormRef])
+  }, [isWatchingInput, externalMood, headbutting, dragging, inputFormRef, moveTo])
 
-  // Screen-wide free roaming + random emotion engine while idle
+  // Realistic 10-second gentle movement + emotion cadence (pauses when sleeping or busy)
   useEffect(() => {
     const busy =
       headbutting ||
       dragging ||
+      asleepFromIdle ||
       isWatchingInput ||
       externalMood === 'listening' ||
       externalMood === 'thinking' ||
@@ -152,21 +224,15 @@ export function AssistantPet({
     if (busy) return
 
     const stepRoam = () => {
-      setFastMove(false)
-      setPos(pickRandomScreenPos())
+      moveTo(pickRandomScreenPos(), false)
       const next =
-        RANDOM_IDLE_MOODS[Math.floor(Math.random() * RANDOM_IDLE_MOODS.length)]
-      setRandomMood(next)
+        CALM_ROAM_MOODS[Math.floor(Math.random() * CALM_ROAM_MOODS.length)]
+      setRoamMood(next)
     }
 
-    const firstTimer = window.setTimeout(stepRoam, 2200)
-    const timer = window.setInterval(stepRoam, 4800)
-
-    return () => {
-      window.clearTimeout(firstTimer)
-      window.clearInterval(timer)
-    }
-  }, [headbutting, dragging, isWatchingInput, externalMood, tapMood])
+    const timer = window.setInterval(stepRoam, EMOTION_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [headbutting, dragging, asleepFromIdle, isWatchingInput, externalMood, tapMood, moveTo])
 
   // Keep pet inside viewport on resize
   useEffect(() => {
@@ -175,13 +241,15 @@ export function AssistantPet({
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // Angry ONLY if user irritates the pet (3+ rapid pokes)
   const triggerPokeReaction = useCallback(() => {
+    setAsleepFromIdle(false)
     pokeCountRef.current += 1
     if (pokeResetTimerRef.current) window.clearTimeout(pokeResetTimerRef.current)
     pokeResetTimerRef.current = window.setTimeout(() => {
       pokeCountRef.current = 0
       setTapMood(null)
-    }, 3200)
+    }, 4500)
 
     if (pokeCountRef.current >= 3) {
       setTapMood('angry')
@@ -201,6 +269,7 @@ export function AssistantPet({
       moved: false,
     }
     setDragging(true)
+    setAsleepFromIdle(false)
     setFastMove(true)
   }
 
@@ -210,7 +279,9 @@ export function AssistantPet({
     if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 6) {
       d.moved = true
     }
-    setPos(clampPos(e.clientX - d.dx, e.clientY - d.dy))
+    const next = clampPos(e.clientX - d.dx, e.clientY - d.dy)
+    if (Math.abs(next.x - pos.x) > 4) setFacingLeft(next.x < pos.x)
+    setPos(next)
   }
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -232,11 +303,13 @@ export function AssistantPet({
     ? 'thinking'
     : externalMood === 'listening' || isWatchingInput
     ? 'listening'
-    : externalMood === 'alert'
+    : replyMoodActive && externalMood === 'alert'
     ? 'alert'
-    : externalMood === 'happy'
+    : replyMoodActive && externalMood === 'happy'
     ? 'happy'
-    : randomMood
+    : asleepFromIdle
+    ? 'sleepy'
+    : roamMood
 
   const showAlertBubble =
     activeMood === 'alert' &&
@@ -275,7 +348,7 @@ export function AssistantPet({
             ? 'none'
             : fastMove
             ? 'transform 0.48s cubic-bezier(0.22, 1, 0.36, 1)'
-            : 'transform 2.6s cubic-bezier(0.25, 1, 0.5, 1)',
+            : 'transform 3.8s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
           willChange: 'transform',
           touchAction: 'none',
         }}
@@ -466,7 +539,12 @@ export function AssistantPet({
               viewBox="0 0 64 64"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              style={{ filter: 'drop-shadow(0 6px 10px rgba(15, 23, 42, 0.24))' }}
+              style={{
+                filter: 'drop-shadow(0 6px 10px rgba(15, 23, 42, 0.24))',
+                transform:
+                  facingLeft && activeMood === 'idle' ? 'scaleX(-1)' : 'scaleX(1)',
+                transition: 'transform 0.3s ease',
+              }}
             >
               {/* Antenna */}
               <line
@@ -558,7 +636,6 @@ export function AssistantPet({
                   <rect x="37" y="29" width="6" height="2.6" rx="1.3" fill="#38bdf8" />
                 </>
               ) : activeMood === 'listening' ? (
-                /* Eyes shift toward left/down watching user's input/mic */
                 <g>
                   <circle cx="23" cy="32.5" r="3.2" fill="#38bdf8" />
                   <circle cx="38.5" cy="32.5" r="3.2" fill="#38bdf8" />
