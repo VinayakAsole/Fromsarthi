@@ -102,8 +102,10 @@ export function AssistantPage({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [askBurstNonce, setAskBurstNonce] = useState(0)
   const recRef = useRef<SpeechRecognitionLike | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const inputFormRef = useRef<HTMLFormElement>(null)
   const askButtonRef = useRef<HTMLButtonElement>(null)
+  const quickPromptsRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     return () => {
@@ -284,7 +286,7 @@ export function AssistantPage({
   }
 
   return (
-    <div className="flex flex-col gap-6 max-w-4xl">
+    <div ref={stageRef} className="flex flex-col gap-6 max-w-4xl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-[28px] font-medium leading-tight tracking-tight">
@@ -358,8 +360,10 @@ export function AssistantPage({
             alertMessage={alertMessage}
             isWatchingInput={query.trim().length > 0}
             askBurstNonce={askBurstNonce}
+            stageRef={stageRef}
             inputFormRef={inputFormRef}
             askButtonRef={askButtonRef}
+            quickPromptsRef={quickPromptsRef}
           />
         )
       })()}
@@ -425,7 +429,7 @@ export function AssistantPage({
       </form>
 
       {/* Quick Prompts */}
-      <div className="flex flex-wrap gap-2">
+      <div ref={quickPromptsRef} className="flex flex-wrap gap-2">
         {SAMPLE_PROMPT_KEYS.map((key) => {
           const text = t(key)
           return (
