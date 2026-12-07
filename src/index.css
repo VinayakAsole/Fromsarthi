@@ -283,6 +283,28 @@ h1, h2, h3, .font-display {
 .pet-arm-cheer-l { animation: pet-arm-cheer-l 0.65s ease-in-out infinite reverse; }
 .pet-arm-scratch-r { animation: pet-arm-scratch 0.8s ease-in-out infinite; }
 
+@keyframes pet-mouth-talk {
+  0%, 100% { transform: scaleY(0.55) scaleX(1.05); }
+  25% { transform: scaleY(1.35) scaleX(0.92); }
+  50% { transform: scaleY(0.75) scaleX(1.1); }
+  75% { transform: scaleY(1.45) scaleX(0.9); }
+}
+
+@keyframes pet-antenna-glow {
+  0%, 100% { transform: scale(1); opacity: 0.75; }
+  50% { transform: scale(1.45); opacity: 1; }
+}
+
+@keyframes pet-confetti-pop {
+  0% { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.4) rotate(0deg); }
+  25% { opacity: 1; transform: translate3d(var(--cx, 0px), -14px, 0) scale(1.1) rotate(90deg); }
+  100% { opacity: 0; transform: translate3d(calc(var(--cx, 0px) * 1.6), 14px, 0) scale(0.75) rotate(220deg); }
+}
+
+.pet-mouth-talk { transform-box: fill-box; transform-origin: center; animation: pet-mouth-talk 0.34s ease-in-out infinite; }
+.pet-antenna-glow { transform-box: fill-box; transform-origin: center; animation: pet-antenna-glow 0.45s ease-in-out infinite; }
+.pet-confetti-piece { animation: pet-confetti-pop 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards; will-change: transform, opacity; }
+
 @keyframes scan-laser {
   0%, 100% { transform: translate3d(0, 8%, 0); opacity: 0.45; }
   50% { transform: translate3d(0, 92%, 0); opacity: 0.95; }

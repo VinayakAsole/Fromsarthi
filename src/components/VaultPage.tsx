@@ -43,6 +43,8 @@ import { VerificationModal } from './VerificationModal'
 interface VaultPageProps {
   docs: DocumentRecord[]
   referenceDate: Date
+  openUploadRequest?: boolean
+  onConsumedUploadRequest?: () => void
   onOpenInResizer: (docId: string) => void
   onSaveDoc: (doc: DocumentRecord) => Promise<void>
   onSaveManyDocs: (docs: DocumentRecord[]) => Promise<void>
@@ -526,6 +528,8 @@ const CATEGORY_CARDS: {
 export function VaultPage({
   docs,
   referenceDate,
+  openUploadRequest = false,
+  onConsumedUploadRequest,
   onOpenInResizer,
   onSaveDoc,
   onSaveManyDocs,
@@ -542,6 +546,15 @@ export function VaultPage({
   const [downloadingDoc, setDownloadingDoc] = useState<DocumentRecord | null>(null)
   const [uploadChooserOpen, setUploadChooserOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
+
+  useEffect(() => {
+    if (!openUploadRequest) return
+    const frame = requestAnimationFrame(() => {
+      setUploadChooserOpen(true)
+      onConsumedUploadRequest?.()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [openUploadRequest, onConsumedUploadRequest])
   const [draftRecord, setDraftRecord] = useState<
     | (Partial<DocumentRecord> & {
         originalFileBlob: Blob

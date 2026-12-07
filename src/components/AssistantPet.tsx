@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Trash2, Upload } from 'lucide-react'
 
 export type PetMood =
   | 'idle'
@@ -10,15 +11,28 @@ export type PetMood =
   | 'sleepy'
   | 'angry'
 
+export interface CopyBurstTarget {
+  x: number
+  y: number
+  nonce: number
+}
+
 interface AssistantPetProps {
   externalMood: 'auto' | 'listening' | 'thinking' | 'happy' | 'alert'
   alertMessage: string | null
   isWatchingInput: boolean
+  isSpeaking: boolean
   askBurstNonce: number
+  copyBurst: CopyBurstTarget | null
+  deadlineTips: string[]
   stageRef: React.RefObject<HTMLDivElement | null>
   inputFormRef: React.RefObject<HTMLFormElement | null>
   askButtonRef: React.RefObject<HTMLButtonElement | null>
   quickPromptsRef: React.RefObject<HTMLDivElement | null>
+  onGoToVault?: () => void
+  onShortcutUploadDoc?: () => void
+  onShortcutCheckExpired?: () => void
+  onShortcutClearChat?: () => void
 }
 
 interface Pos {
@@ -29,8 +43,15 @@ interface Pos {
 const EMOTION_INTERVAL_MS = 10_000
 const INACTIVITY_YAWN_MS = 10_000
 const YAWN_DURATION_MS = 1_100
-// Pet feet sit at bottom of the 64px container (around y + 58px)
 const PET_FOOT_OFFSET_Y = 58
+
+const CONFETTI_PIECES = [
+  { char: '✦', color: '#38bdf8', cx: '-26px', delay: '0s' },
+  { char: '★', color: '#facc15', cx: '-12px', delay: '0.06s' },
+  { char: '●', color: '#4ade80', cx: '0px', delay: '0.03s' },
+  { char: '♪', color: '#fb7185', cx: '14px', delay: '0.08s' },
+  { char: '✦', color: '#a855f7', cx: '26px', delay: '0.04s' },
+]
 
 function clampPos(x: number, y: number): Pos {
   if (typeof window === 'undefined') return { x: 24, y: 120 }
@@ -81,7 +102,6 @@ function pickCardEdgePerch(
     const minX = rect.left + 10
     const maxX = Math.max(minX, rect.right - 74)
     const x = minX + Math.random() * (maxX - minX)
-    // Rest feet directly on the card's top border edge
     return clampPos(x, rect.top - PET_FOOT_OFFSET_Y)
   }
   if (typeof window === 'undefined') return { x: 40, y: 140 }
@@ -91,18 +111,24 @@ function pickCardEdgePerch(
   )
 }
 
-// Calm natural moods while active (never randomly angry unless irritated)
 const CALM_ROAM_MOODS: PetMood[] = ['idle', 'idle', 'happy']
 
 export function AssistantPet({
   externalMood,
   alertMessage,
   isWatchingInput,
+  isSpeaking,
   askBurstNonce,
+  copyBurst,
+  deadlineTips,
   stageRef,
   inputFormRef,
   askButtonRef,
   quickPromptsRef,
+  onGoToVault,
+  onShortcutUploadDoc,
+  onShortcutCheckExpired,
+  onShortcutClearChat,
 }: AssistantPetProps) {
   const [pos, setPos] = useState<Pos>(() =>
     typeof window !== 'undefined'
@@ -115,14 +141,20 @@ export function AssistantPet({
   const [replyMoodActive, setReplyMoodActive] = useState(false)
   const [sleepPhase, setSleepPhase] = useState<'awake' | 'yawning' | 'sleeping'>('awake')
   const [headbutting, setHeadbutting] = useState(false)
+  const [copyCelebrating, setCopyCelebrating] = useState(false)
+  const [shortcutMenuOpen, setShortcutMenuOpen] = useState(false)
+  const [activeDeadlineTip, setActiveDeadlineTip] = useState<string | null>(null)
   const [tapMood, setTapMood] = useState<PetMood | null>(null)
   const [dismissedAlertNonce, setDismissedAlertNonce] = useState<number>(0)
   const [dragging, setDragging] = useState(false)
 
   const pokeCountRef = useRef(0)
+  const lastTapTimeRef = useRef(0)
   const pokeResetTimerRef = useRef<number | null>(null)
+  const singleTapTimerRef = useRef<number | null>(null)
   const yawnTimerRef = useRef<number | null>(null)
   const bedTimerRef = useRef<number | null>(null)
+  const deadlineIndexRef = useRef(0)
   const mountedPerchRef = useRef(false)
   const dragOffsetRef = useRef<{
     dx: number
@@ -132,6 +164,7 @@ export function AssistantPet({
     moved: boolean
   } | null>(null)
   const lastAskNonceRef = useRef(askBurstNonce)
+  const lastCopyNonceRef = useRef(copyBurst?.nonce ?? 0)
   const prevAlertMsgRef = useRef<string | null>(null)
   const [alertNonce, setAlertNonce] = useState(0)
 
@@ -145,7 +178,7 @@ export function AssistantPet({
     })
   }, [])
 
-  // Initial perch right on top edge of Ask card / Quick prompt on mount
+  // Initial perch right on top edge of Ask card on mount
   useEffect(() => {
     if (mountedPerchRef.current) return
     mountedPerchRef.current = true
@@ -167,7 +200,56 @@ export function AssistantPet({
     return () => cancelAnimationFrame(frame)
   }, [inputFormRef, quickPromptsRef, stageRef, moveTo])
 
-  // Show reply mood (happy / alert) cleanly for 10 seconds, then return to calm roam
+  // Copy Celebration Confetti / High-Five when user taps Copy on an answer
+  useEffect(() => {
+    if (!copyBurst || copyBurst.nonce === lastCopyNonceRef.current) return
+    lastCopyNonceRef.current = copyBurst.nonce
+
+    const frame = requestAnimationFrame(() => {
+      setSleepPhase('awake')
+      setShortcutMenuOpen(false)
+      moveTo(clampPos(copyBurst.x - 28, copyBurst.y - PET_FOOT_OFFSET_Y), true)
+      setCopyCelebrating(true)
+    })
+
+    const timer = window.setTimeout(() => {
+      setCopyCelebrating(false)
+      setFastMove(false)
+    }, 2600)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [copyBurst, moveTo])
+
+  // Deadline Reminders: occasionally show a friendly mini speech tip when expiring/expired docs exist
+  useEffect(() => {
+    if (deadlineTips.length === 0) {
+      const frame = requestAnimationFrame(() => setActiveDeadlineTip(null))
+      return () => cancelAnimationFrame(frame)
+    }
+
+    let hideTimer: number | null = null
+    const showTip = () => {
+      const tip = deadlineTips[deadlineIndexRef.current % deadlineTips.length]
+      deadlineIndexRef.current += 1
+      setActiveDeadlineTip(tip)
+      if (hideTimer) window.clearTimeout(hideTimer)
+      hideTimer = window.setTimeout(() => setActiveDeadlineTip(null), 6500)
+    }
+
+    const firstTimer = window.setTimeout(showTip, 5500)
+    const repeatTimer = window.setInterval(showTip, 22_000)
+
+    return () => {
+      window.clearTimeout(firstTimer)
+      window.clearInterval(repeatTimer)
+      if (hideTimer) window.clearTimeout(hideTimer)
+    }
+  }, [deadlineTips])
+
+  // Show reply mood (happy / alert) cleanly for 10 seconds
   useEffect(() => {
     if (externalMood !== 'happy' && externalMood !== 'alert') {
       const frame = requestAnimationFrame(() => setReplyMoodActive(false))
@@ -184,11 +266,13 @@ export function AssistantPet({
     }
   }, [externalMood, alertMessage])
 
-  // Global screen inactivity tracker:
-  // After 10s with no action anywhere on screen -> 1s yawn/stretch cue -> slip under blanket in bed
+  // Global screen inactivity tracker -> 10s idle -> 1s yawn -> bed sleep
   useEffect(() => {
     const busy =
       isWatchingInput ||
+      isSpeaking ||
+      copyCelebrating ||
+      shortcutMenuOpen ||
       externalMood === 'listening' ||
       externalMood === 'thinking' ||
       headbutting ||
@@ -232,9 +316,17 @@ export function AssistantPet({
         window.removeEventListener(ev, onUserActivity)
       }
     }
-  }, [isWatchingInput, externalMood, headbutting, dragging])
+  }, [
+    isWatchingInput,
+    isSpeaking,
+    copyCelebrating,
+    shortcutMenuOpen,
+    externalMood,
+    headbutting,
+    dragging,
+  ])
 
-  // Headbutt "head throw" action onto Ask button when user clicks Ask
+  // Headbutt "head throw" action onto Ask button
   useEffect(() => {
     if (askBurstNonce === lastAskNonceRef.current) return
     lastAskNonceRef.current = askBurstNonce
@@ -246,6 +338,7 @@ export function AssistantPet({
 
     const frame = requestAnimationFrame(() => {
       setSleepPhase('awake')
+      setShortcutMenuOpen(false)
       moveTo(target, true)
       setHeadbutting(true)
     })
@@ -261,7 +354,6 @@ export function AssistantPet({
     }
   }, [askBurstNonce, askButtonRef, moveTo, pos])
 
-  // Track alert/reply changes so dismissed alerts reopen only on new answers
   useEffect(() => {
     if (alertMessage && alertMessage !== prevAlertMsgRef.current) {
       prevAlertMsgRef.current = alertMessage
@@ -273,9 +365,14 @@ export function AssistantPet({
     }
   }, [alertMessage])
 
-  // Move pet to perch right on top edge of input bar beside mic when listening or typing
+  // Move to perch beside input bar/mic when listening or typing
   useEffect(() => {
-    if ((!isWatchingInput && externalMood !== 'listening') || headbutting || dragging) {
+    if (
+      (!isWatchingInput && externalMood !== 'listening') ||
+      headbutting ||
+      copyCelebrating ||
+      dragging
+    ) {
       return
     }
     const rect = inputFormRef.current?.getBoundingClientRect()
@@ -286,15 +383,18 @@ export function AssistantPet({
       moveTo(target, true)
     })
     return () => cancelAnimationFrame(frame)
-  }, [isWatchingInput, externalMood, headbutting, dragging, inputFormRef, moveTo])
+  }, [isWatchingInput, externalMood, headbutting, copyCelebrating, dragging, inputFormRef, moveTo])
 
-  // Realistic 10-second gentle card-edge roaming + emotion cadence (pauses when yawning/sleeping or busy)
+  // 10-second gentle card-edge roaming cadence
   useEffect(() => {
     const busy =
       headbutting ||
+      copyCelebrating ||
+      shortcutMenuOpen ||
       dragging ||
       sleepPhase !== 'awake' ||
       isWatchingInput ||
+      isSpeaking ||
       externalMood === 'listening' ||
       externalMood === 'thinking' ||
       Boolean(tapMood)
@@ -318,9 +418,12 @@ export function AssistantPet({
     return () => window.clearInterval(timer)
   }, [
     headbutting,
+    copyCelebrating,
+    shortcutMenuOpen,
     dragging,
     sleepPhase,
     isWatchingInput,
+    isSpeaking,
     externalMood,
     tapMood,
     stageRef,
@@ -329,15 +432,13 @@ export function AssistantPet({
     moveTo,
   ])
 
-  // Keep pet inside viewport on resize
   useEffect(() => {
     const onResize = () => setPos((p) => clampPos(p.x, p.y))
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Angry ONLY if user irritates the pet (3+ rapid pokes)
-  const triggerPokeReaction = useCallback(() => {
+  const triggerSingleTap = useCallback(() => {
     setSleepPhase('awake')
     pokeCountRef.current += 1
     if (pokeResetTimerRef.current) window.clearTimeout(pokeResetTimerRef.current)
@@ -352,6 +453,28 @@ export function AssistantPet({
       setTapMood('happy')
     }
   }, [])
+
+  // Handle single tap (happy / angry if poked 3+) vs double-tap (3-bubble shortcut ring!)
+  const handlePetTap = useCallback(() => {
+    const now = Date.now()
+    const elapsed = now - lastTapTimeRef.current
+    lastTapTimeRef.current = now
+
+    if (elapsed > 0 && elapsed < 330) {
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+      pokeCountRef.current = 0
+      setTapMood(null)
+      setSleepPhase('awake')
+      setShortcutMenuOpen((prev) => !prev)
+      return
+    }
+
+    if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+    singleTapTimerRef.current = window.setTimeout(() => {
+      setShortcutMenuOpen(false)
+      triggerSingleTap()
+    }, 240)
+  }, [triggerSingleTap])
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation()
@@ -373,6 +496,7 @@ export function AssistantPet({
     if (!d) return
     if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 6) {
       d.moved = true
+      setShortcutMenuOpen(false)
     }
     const next = clampPos(e.clientX - d.dx, e.clientY - d.dy)
     if (Math.abs(next.x - pos.x) > 4) setFacingLeft(next.x < pos.x)
@@ -388,16 +512,20 @@ export function AssistantPet({
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
     if (!d.moved) {
-      triggerPokeReaction()
+      handlePetTap()
     }
   }
 
-  const activeMood: PetMood = tapMood
+  const activeMood: PetMood = copyCelebrating
+    ? 'happy'
+    : tapMood
     ? tapMood
     : externalMood === 'thinking'
     ? 'thinking'
     : externalMood === 'listening' || isWatchingInput
     ? 'listening'
+    : isSpeaking
+    ? 'happy'
     : replyMoodActive && externalMood === 'alert'
     ? 'alert'
     : replyMoodActive && externalMood === 'happy'
@@ -409,9 +537,18 @@ export function AssistantPet({
     : roamMood
 
   const showAlertBubble =
+    !copyCelebrating &&
+    !shortcutMenuOpen &&
     activeMood === 'alert' &&
     Boolean(alertMessage) &&
     dismissedAlertNonce !== alertNonce
+
+  const showDeadlineBubble =
+    !copyCelebrating &&
+    !shortcutMenuOpen &&
+    !showAlertBubble &&
+    !headbutting &&
+    Boolean(activeDeadlineTip)
 
   const animClass = headbutting
     ? 'pet-anim-headbutt'
@@ -420,6 +557,9 @@ export function AssistantPet({
   const isAngry = activeMood === 'angry'
   const isYawning = activeMood === 'yawning' && !headbutting
   const isSleeping = activeMood === 'sleepy' && !headbutting
+  const isVoiceAccessory =
+    !isSleeping && !isYawning && (activeMood === 'listening' || isSpeaking)
+
   const shellStroke = isAngry ? '#ef4444' : '#38bdf8'
   const shellFill = isAngry ? '#7f1d1d' : '#11192e'
   const faceFill = isAngry ? '#450a0a' : '#0b1120'
@@ -446,23 +586,136 @@ export function AssistantPet({
         onPointerCancel={onPointerUp}
         role="button"
         tabIndex={-1}
-        aria-label="Sarthi companion pet"
+        aria-label="Sarthi companion pet (double-tap for quick shortcuts)"
         className="pointer-events-auto absolute top-0 left-0 select-none cursor-grab active:cursor-grabbing"
         style={{
           transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
           transition: dragging
             ? 'none'
             : fastMove
-            ? 'transform 0.48s cubic-bezier(0.22, 1, 0.36, 1)'
+            ? 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)'
             : 'transform 3.8s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
           willChange: 'transform',
           touchAction: 'none',
         }}
       >
+        {/* Quick 3-Bubble Shortcut Tap Menu (Double-Tap Pet) */}
+        {shortcutMenuOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 pointer-events-auto z-50"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShortcutMenuOpen(false)
+                onShortcutUploadDoc?.()
+              }}
+              className="h-8 px-2.5 rounded-full border shadow-md text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1 transition-transform hover:scale-105"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--accent)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Upload size={12} style={{ color: 'var(--accent)' }} />
+              Upload Doc
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShortcutMenuOpen(false)
+                onShortcutCheckExpired?.()
+              }}
+              className="h-8 px-2.5 rounded-full border shadow-md text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1 transition-transform hover:scale-105"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--expiring)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <AlertTriangle size={12} style={{ color: 'var(--expiring)' }} />
+              Check Expired
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShortcutMenuOpen(false)
+                onShortcutClearChat?.()
+              }}
+              className="h-8 px-2.5 rounded-full border shadow-md text-[11px] font-medium whitespace-nowrap inline-flex items-center gap-1 transition-transform hover:scale-105"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Trash2 size={12} />
+              Clear Chat
+            </button>
+          </div>
+        )}
+
+        {/* Copy Celebration Sparkle Pill */}
+        {copyCelebrating && (
+          <div
+            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap shadow-md pointer-events-none"
+            style={{
+              backgroundColor: 'var(--bg-navy)',
+              borderColor: '#38bdf8',
+              color: '#ffffff',
+            }}
+          >
+            Copied! Good luck! ✨
+          </div>
+        )}
+
+        {/* Deadline Reminder Speech Tip */}
+        {showDeadlineBubble && activeDeadlineTip && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-full mb-1.5 right-0 w-56 rounded-2xl border px-3 py-2 text-left text-[11px] leading-snug shadow-lg pointer-events-auto"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--expiring)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-1 font-semibold" style={{ color: 'var(--expiring)' }}>
+              <span>⏰ Expiry Tip</span>
+              <button
+                type="button"
+                onClick={() => setActiveDeadlineTip(null)}
+                className="text-[11px] opacity-70 px-1"
+                aria-label="Dismiss tip"
+              >
+                ×
+              </button>
+            </div>
+            <div className="mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              {activeDeadlineTip}
+            </div>
+            {onGoToVault && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDeadlineTip(null)
+                  onGoToVault()
+                }}
+                className="mt-1 text-[11px] font-medium hover:underline"
+                style={{ color: 'var(--accent)' }}
+              >
+                Check Vault →
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Floating Confusion Alert Notification right above Pet */}
         {showAlertBubble && alertMessage && (
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
               setDismissedAlertNonce(alertNonce)
@@ -489,7 +742,7 @@ export function AssistantPet({
         )}
 
         <div className="relative w-16 h-16 flex items-center justify-center">
-          {/* Soft Ground Shadow under feet (shrinks during jumps/dance) */}
+          {/* Soft Ground Shadow under feet */}
           {!isSleeping && activeMood !== 'thinking' && (
             <span
               className={`pointer-events-none absolute bottom-1 left-1/2 w-9 h-2 rounded-full blur-[1.5px] ${shadowClass}`}
@@ -498,6 +751,24 @@ export function AssistantPet({
           )}
 
           <div className={`relative w-16 h-16 flex items-center justify-center ${animClass}`}>
+            {/* Copy Celebration Confetti Burst */}
+            {copyCelebrating &&
+              CONFETTI_PIECES.map((p, i) => (
+                <span
+                  key={`${copyBurst?.nonce ?? 0}-${i}`}
+                  className="pet-confetti-piece absolute top-0 left-1/2 text-xs font-bold pointer-events-none"
+                  style={
+                    {
+                      color: p.color,
+                      '--cx': p.cx,
+                      animationDelay: p.delay,
+                    } as React.CSSProperties
+                  }
+                >
+                  {p.char}
+                </span>
+              ))}
+
             {/* Headbutt Spark */}
             {headbutting && (
               <span
@@ -509,7 +780,7 @@ export function AssistantPet({
             )}
 
             {/* Happy Dance Music Notes & Heart */}
-            {activeMood === 'happy' && !headbutting && (
+            {activeMood === 'happy' && !headbutting && !copyCelebrating && (
               <>
                 <span
                   className="absolute -top-2 -left-1 text-xs font-bold pet-fx-float pointer-events-none"
@@ -560,8 +831,8 @@ export function AssistantPet({
               </>
             )}
 
-            {/* Listening Cyan Pulse */}
-            {activeMood === 'listening' && !headbutting && (
+            {/* Listening / Speaking Cyan Pulse */}
+            {(activeMood === 'listening' || isSpeaking) && !headbutting && (
               <span
                 className="absolute inset-1 rounded-full animate-ping opacity-25 pointer-events-none"
                 style={{ backgroundColor: '#38bdf8' }}
@@ -614,11 +885,11 @@ export function AssistantPet({
               </>
             )}
 
-            {/* SVG Mascot (Bed + Full Blanket when Sleeping, Standing Cute Bot otherwise) */}
+            {/* SVG Mascot (Nightcap+Scarf Bed when Sleeping, Headphones when Voice/Speaking, Graduation Cap otherwise) */}
             {isSleeping ? (
               <svg
-                width="66"
-                height="66"
+                width="68"
+                height="68"
                 viewBox="0 0 72 72"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -643,30 +914,35 @@ export function AssistantPet({
                   stroke="#38bdf8"
                   strokeWidth="2"
                 />
+                {/* Cozy Nightcap with Pom-Pom */}
+                <path d="M16 26 L26 11 L40 24 Z" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1.4" />
+                <circle cx="26" cy="10" r="3" fill="#f8fafc" />
+
                 <rect x="18" y="28" width="20" height="14" rx="6" fill="#0b1120" />
-                {/* Closed Peaceful Eyes */}
                 <path d="M21 34 Q23.5 36.5 26 34" stroke="#93c5fd" strokeWidth="2" strokeLinecap="round" />
                 <path d="M30 34 Q32.5 36.5 35 34" stroke="#93c5fd" strokeWidth="2" strokeLinecap="round" />
                 <circle cx="20.5" cy="36.5" r="1.5" fill="#fb7185" opacity="0.5" />
                 <circle cx="35.5" cy="36.5" r="1.5" fill="#fb7185" opacity="0.5" />
 
-                {/* Full Blanket Covering Body Completely up to Chin */}
+                {/* Cozy Warm Scarf tucked above Blanket */}
+                <rect x="17" y="39" width="22" height="4" rx="2" fill="#ef4444" />
+
+                {/* Full Blanket Covering Body Completely */}
                 <path
-                  d="M20 38 C28 35, 52 35, 62 39 L62 50 C62 52, 60 53, 58 53 L14 53 C12 53, 12 49, 14 44 C16 40, 18 39, 20 38 Z"
+                  d="M20 41 C28 38, 52 38, 62 41 L62 50 C62 52, 60 53, 58 53 L14 53 C12 53, 12 49, 14 45 C16 42, 18 41, 20 41 Z"
                   fill="#2563eb"
                   stroke="#60a5fa"
                   strokeWidth="1.8"
                 />
-                {/* Blanket Fold & Stars Pattern */}
-                <path d="M18 41 C28 38, 48 39, 60 41" stroke="#bfdbfe" strokeWidth="2.5" strokeLinecap="round" />
-                <circle cx="34" cy="46" r="1.6" fill="#fde047" opacity="0.85" />
-                <circle cx="46" cy="45" r="1.3" fill="#fde047" opacity="0.85" />
-                <circle cx="54" cy="48" r="1.5" fill="#bfdbfe" opacity="0.85" />
+                <path d="M18 43 C28 40, 48 41, 60 43" stroke="#bfdbfe" strokeWidth="2.5" strokeLinecap="round" />
+                <circle cx="34" cy="47" r="1.6" fill="#fde047" opacity="0.85" />
+                <circle cx="46" cy="46" r="1.3" fill="#fde047" opacity="0.85" />
+                <circle cx="54" cy="49" r="1.5" fill="#bfdbfe" opacity="0.85" />
               </svg>
             ) : (
               <svg
-                width="60"
-                height="60"
+                width="62"
+                height="62"
                 viewBox="0 0 64 64"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -677,34 +953,85 @@ export function AssistantPet({
                   transition: 'transform 0.3s ease',
                 }}
               >
-                {/* Antenna */}
+                {/* Antenna (Pulses brightly during SpeechSynthesis lip-sync!) */}
                 <line
                   x1="32"
-                  y1="9"
+                  y1="10"
                   x2="32"
                   y2="16"
                   stroke={shellStroke}
                   strokeWidth="3"
                   strokeLinecap="round"
                 />
+                {isSpeaking && (
+                  <circle
+                    cx="32"
+                    cy="7.5"
+                    r="6"
+                    fill="#38bdf8"
+                    opacity="0.35"
+                    className="pet-antenna-glow"
+                  />
+                )}
                 <circle
                   cx="32"
-                  cy="7"
-                  r="4"
+                  cy="7.5"
+                  r="3.8"
+                  className={isSpeaking ? 'pet-antenna-glow' : undefined}
                   fill={
                     isAngry
                       ? '#ef4444'
                       : activeMood === 'alert'
                       ? '#f59e0b'
-                      : activeMood === 'happy'
+                      : isSpeaking || activeMood === 'happy'
                       ? '#4ade80'
                       : '#38bdf8'
                   }
                 />
 
-                {/* Ears (raised slightly when yawning stretch) */}
-                <rect x="7" y={isYawning ? 24 : 27} width="6" height="12" rx="3" fill={earFill} />
-                <rect x="51" y={isYawning ? 24 : 27} width="6" height="12" rx="3" fill={earFill} />
+                {/* Cute Head Accessories by Mode */}
+                {isVoiceAccessory ? (
+                  /* Studio Headphones when Listening or Reading Aloud */
+                  <g>
+                    <path
+                      d="M11 30 C11 12, 53 12, 53 30"
+                      stroke="#38bdf8"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                    <rect x="6" y="25" width="7" height="14" rx="3.5" fill="#0284c7" stroke="#7dd3fc" strokeWidth="1.2" />
+                    <rect x="51" y="25" width="7" height="14" rx="3.5" fill="#0284c7" stroke="#7dd3fc" strokeWidth="1.2" />
+                    <path d="M53 36 Q49 43 41 42" stroke="#7dd3fc" strokeWidth="1.8" strokeLinecap="round" />
+                  </g>
+                ) : isYawning ? (
+                  /* Sleepy Nightcap + Cozy Scarf on Pre-Sleep Yawn */
+                  <g>
+                    <path d="M21 17 L31 4 L43 17 Z" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1.4" />
+                    <circle cx="31" cy="3.5" r="2.6" fill="#f8fafc" />
+                  </g>
+                ) : !isAngry ? (
+                  /* Tiny Graduation Cap for Exam Season Companion */
+                  <g>
+                    <polygon
+                      points="32,7 48,13 32,18 16,13"
+                      fill="#1e293b"
+                      stroke="#facc15"
+                      strokeWidth="1.2"
+                    />
+                    <rect x="24" y="14" width="16" height="4" rx="1" fill="#0f172a" />
+                    <line x1="45" y1="14" x2="46" y2="21" stroke="#facc15" strokeWidth="1.5" strokeLinecap="round" />
+                    <circle cx="46" cy="21.5" r="1.5" fill="#facc15" />
+                  </g>
+                ) : null}
+
+                {/* Ears */}
+                {!isVoiceAccessory && (
+                  <>
+                    <rect x="7" y={isYawning ? 24 : 27} width="6" height="12" rx="3" fill={earFill} />
+                    <rect x="51" y={isYawning ? 24 : 27} width="6" height="12" rx="3" fill={earFill} />
+                  </>
+                )}
 
                 {/* Head / Body Shell */}
                 <rect
@@ -718,6 +1045,11 @@ export function AssistantPet({
                   strokeWidth="2.5"
                 />
 
+                {/* Cozy Scarf when Yawning */}
+                {isYawning && (
+                  <rect x="18" y="47" width="28" height="4" rx="2" fill="#ef4444" />
+                )}
+
                 {/* Face Screen + Glossy Visor Highlight */}
                 <rect x="17" y="22" width="30" height="22" rx="9" fill={faceFill} />
                 <path
@@ -728,11 +1060,7 @@ export function AssistantPet({
 
                 {/* Cute Interactive Arms & Gestures */}
                 <g
-                  className={`pet-arm-l ${
-                    activeMood === 'happy'
-                      ? 'pet-arm-cheer-l'
-                      : ''
-                  }`}
+                  className={`pet-arm-l ${activeMood === 'happy' ? 'pet-arm-cheer-l' : ''}`}
                   style={{
                     transform: isYawning
                       ? 'rotate(48deg)'
@@ -741,14 +1069,7 @@ export function AssistantPet({
                       : undefined,
                   }}
                 >
-                  <rect
-                    x="5"
-                    y="38"
-                    width="8"
-                    height="4.5"
-                    rx="2.25"
-                    fill={earFill}
-                  />
+                  <rect x="5" y="38" width="8" height="4.5" rx="2.25" fill={earFill} />
                 </g>
                 <g
                   className={`pet-arm-r ${
@@ -770,14 +1091,7 @@ export function AssistantPet({
                       : undefined,
                   }}
                 >
-                  <rect
-                    x="51"
-                    y="38"
-                    width="8"
-                    height="4.5"
-                    rx="2.25"
-                    fill={earFill}
-                  />
+                  <rect x="51" y="38" width="8" height="4.5" rx="2.25" fill={earFill} />
                 </g>
 
                 {/* Rosy / Angry Cheeks */}
@@ -846,8 +1160,17 @@ export function AssistantPet({
                   </g>
                 )}
 
-                {/* Mouth */}
-                {activeMood === 'happy' ? (
+                {/* Mouth (Sync-pulsing bright glow when Reading Aloud!) */}
+                {isSpeaking ? (
+                  <ellipse
+                    cx="32"
+                    cy="38.5"
+                    rx="4.2"
+                    ry="2.6"
+                    fill="#4ade80"
+                    className="pet-mouth-talk"
+                  />
+                ) : activeMood === 'happy' ? (
                   <path d="M26.5 37 Q32 42.5 37.5 37" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
                 ) : isYawning ? (
                   <ellipse cx="32" cy="38" rx="3.4" ry="4" fill="#93c5fd" />

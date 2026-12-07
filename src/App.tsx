@@ -102,6 +102,7 @@ export function App() {
   })
 
   const [resizerDocId, setResizerDocId] = useState<string | null>(null)
+  const [pendingVaultUpload, setPendingVaultUpload] = useState(false)
   const [syncStatus, setSyncStatus] = useState<
     'idle' | 'syncing' | 'synced' | 'offline'
   >('idle')
@@ -498,6 +499,8 @@ export function App() {
                   <VaultPage
                     docs={docs}
                     referenceDate={referenceDate}
+                    openUploadRequest={pendingVaultUpload}
+                    onConsumedUploadRequest={() => setPendingVaultUpload(false)}
                     onNotify={notify}
                     onSaveDoc={saveEncryptedDoc}
                     onSaveManyDocs={saveManyEncryptedDocs}
@@ -536,6 +539,11 @@ export function App() {
                       setAssistantHistory((prev) => [entry, ...prev])
                     }
                     onClearHistory={() => setAssistantHistory([])}
+                    onGoToVault={() => setActiveTab('vault')}
+                    onOpenVaultUpload={() => {
+                      setPendingVaultUpload(true)
+                      setActiveTab('vault')
+                    }}
                     onNotify={notify}
                   />
                 )}

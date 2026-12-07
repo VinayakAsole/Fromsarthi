@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
@@ -16,8 +16,9 @@ import {
   queryWithGeminiFallback,
   type QueryResponse,
 } from '../services/queryEngine'
+import { evaluateValidity, formatIsoToIndian } from '../services/validityChecker'
 import type { DocumentRecord } from '../types'
-import { AssistantPet } from './AssistantPet'
+import { AssistantPet, type CopyBurstTarget } from './AssistantPet'
 import type { AppNotification } from './NotificationCenter'
 import { StatusBadge } from './StatusBadge'
 
@@ -32,6 +33,8 @@ interface AssistantPageProps {
   history: AssistantHistoryEntry[]
   onAddHistory: (entry: AssistantHistoryEntry) => void
   onClearHistory: () => void
+  onGoToVault?: () => void
+  onOpenVaultUpload?: () => void
   onNotify: (n: Omit<AppNotification, 'id' | 'timestamp'>) => void
 }
 
@@ -88,6 +91,8 @@ export function AssistantPage({
   history,
   onAddHistory,
   onClearHistory,
+  onGoToVault,
+  onOpenVaultUpload,
   onNotify,
 }: AssistantPageProps) {
   const { lang, t } = useTranslation()
@@ -101,11 +106,29 @@ export function AssistantPage({
   const [expandedIdx, setExpandedIdx] = useState<Record<number, boolean>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [askBurstNonce, setAskBurstNonce] = useState(0)
+  const [copyBurst, setCopyBurst] = useState<CopyBurstTarget | null>(null)
   const recRef = useRef<SpeechRecognitionLike | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const inputFormRef = useRef<HTMLFormElement>(null)
   const askButtonRef = useRef<HTMLButtonElement>(null)
   const quickPromptsRef = useRef<HTMLDivElement>(null)
+
+  const deadlineTips = useMemo(() => {
+    const tips: string[] = []
+    for (const d of docs) {
+      const ev = evaluateValidity(d, referenceDate)
+      if (ev.status === 'expiring_soon') {
+        const expText = d.expiryDate ? formatIsoToIndian(d.expiryDate) : 'soon'
+        tips.push(`${d.title} expires ${expText} — check Vault!`)
+      } else if (ev.status === 'expired') {
+        const expText = d.expiryDate ? formatIsoToIndian(d.expiryDate) : ''
+        tips.push(
+          `${d.title} expired${expText ? ` (${expText})` : ''} — upload renewed copy in Vault!`
+        )
+      }
+    }
+    return tips
+  }, [docs, referenceDate])
 
   useEffect(() => {
     return () => {
@@ -259,7 +282,12 @@ export function AssistantPage({
     }
   }
 
-  const copyValue = async (token: string, val: string) => {
+  const copyValue = async (
+    token: string,
+    val: string,
+    e?: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const rect = e?.currentTarget.getBoundingClientRect()
     try {
       await navigator.clipboard.writeText(val)
     } catch {
@@ -282,6 +310,13 @@ export function AssistantPage({
       }
     }
     setCopiedId(token)
+    if (rect) {
+      setCopyBurst((prev) => ({
+        x: rect.left + rect.width / 2,
+        y: rect.top,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }))
+    }
     setTimeout(() => setCopiedId(null), 1600)
   }
 
@@ -359,11 +394,18 @@ export function AssistantPage({
             externalMood={externalMood}
             alertMessage={alertMessage}
             isWatchingInput={query.trim().length > 0}
+            isSpeaking={speakingIdx !== null}
             askBurstNonce={askBurstNonce}
+            copyBurst={copyBurst}
+            deadlineTips={deadlineTips}
             stageRef={stageRef}
             inputFormRef={inputFormRef}
             askButtonRef={askButtonRef}
             quickPromptsRef={quickPromptsRef}
+            onGoToVault={onGoToVault}
+            onShortcutUploadDoc={onOpenVaultUpload}
+            onShortcutCheckExpired={() => void runQuery('any expired documents?')}
+            onShortcutClearChat={onClearHistory}
           />
         )
       })()}
@@ -566,7 +608,7 @@ export function AssistantPage({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => void copyValue(token, item.value)}
+                          onClick={(e) => void copyValue(token, item.value, e)}
                           className="h-9 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors"
                           style={{
                             backgroundColor: isCopied
@@ -657,7 +699,7 @@ export function AssistantPage({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => void copyValue(token, item.value)}
+                              onClick={(e) => void copyValue(token, item.value, e)}
                               className="h-8 px-2.5 rounded-lg text-xs border flex items-center gap-1.5 shrink-0 transition-colors hover:bg-[var(--bg-raised)]"
                               style={{
                                 borderColor: 'var(--border-hairline)',
