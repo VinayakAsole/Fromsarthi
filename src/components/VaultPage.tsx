@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { CATEGORY_MAP } from '../data/presets'
 import { useBlobUrl } from '../hooks/useBlobUrl'
-import { useTranslation } from '../i18n/I18nContext'
+import { useTranslation } from '../i18n/useTranslation'
 import { renderPdfPageToBlob } from '../services/pdfPageRenderer'
 import {
   evaluateValidity,

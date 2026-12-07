@@ -1,23 +1,6 @@
-import {
-  createContext,
-  useContext,
-  useState,
-  useCallback,
-  type ReactNode,
-} from 'react'
+import { useState, useCallback, type ReactNode } from 'react'
+import { I18nContext } from './useTranslation'
 import translations, { type Lang } from './translations'
-
-interface I18nContextValue {
-  lang: Lang
-  setLang: (l: Lang) => void
-  t: (key: string) => string
-}
-
-const I18nContext = createContext<I18nContextValue>({
-  lang: 'en',
-  setLang: () => {},
-  t: (key: string) => key,
-})
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => {
@@ -46,8 +29,4 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       {children}
     </I18nContext.Provider>
   )
-}
-
-export function useTranslation() {
-  return useContext(I18nContext)
 }

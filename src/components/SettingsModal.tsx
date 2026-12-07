@@ -16,7 +16,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { useTranslation } from '../i18n/I18nContext'
+import { useTranslation } from '../i18n/useTranslation'
 import { LANG_OPTIONS, type Lang } from '../i18n/translations'
 import {
   changeAccountPassword,

@@ -12,7 +12,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useBlobUrl } from '../hooks/useBlobUrl'
-import { useTranslation } from '../i18n/I18nContext'
+import { useTranslation } from '../i18n/useTranslation'
 import {
   CONVERSION_PROFILES,
   type ConversionGroup,

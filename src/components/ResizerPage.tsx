@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Lock, Uplo
 import { RESIZER_PRESETS } from '../data/presets'
 import { FreeCornerCropper } from './FreeCornerCropper'
 import { useBlobUrl } from '../hooks/useBlobUrl'
-import { useTranslation } from '../i18n/I18nContext'
+import { useTranslation } from '../i18n/useTranslation'
 import {
   cmToPx,
   exportResizedMedia,
