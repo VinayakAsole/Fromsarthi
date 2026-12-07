@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Award,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -34,6 +35,7 @@ import {
 } from '../services/validityChecker'
 import type { DocumentCategory, DocumentGroup, DocumentRecord } from '../types'
 import { triggerBlobDownload } from '../utils/download'
+import { CameraScannerModal } from './CameraScannerModal'
 import type { AppNotification } from './NotificationCenter'
 import { StatusBadge } from './StatusBadge'
 import { VerificationModal } from './VerificationModal'
@@ -538,6 +540,8 @@ export function VaultPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [viewingDoc, setViewingDoc] = useState<DocumentRecord | null>(null)
   const [downloadingDoc, setDownloadingDoc] = useState<DocumentRecord | null>(null)
+  const [uploadChooserOpen, setUploadChooserOpen] = useState(false)
+  const [cameraOpen, setCameraOpen] = useState(false)
   const [draftRecord, setDraftRecord] = useState<
     | (Partial<DocumentRecord> & {
         originalFileBlob: Blob
@@ -800,7 +804,7 @@ export function VaultPage({
             )}
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => setUploadChooserOpen(true)}
               className="h-10 px-5 rounded-full text-sm font-medium flex items-center gap-2 whitespace-nowrap shrink-0 transition-transform active:scale-[0.98]"
               style={{
                 backgroundColor: '#38bdf8',
@@ -1182,6 +1186,102 @@ export function VaultPage({
           onOpenInResizer={onOpenInResizer}
         />
       )}
+
+      {uploadChooserOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div
+            className="w-full max-w-sm rounded-[24px] border p-5 flex flex-col gap-4"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-medium">Add Document</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  Choose live futuristic camera scan or upload a file
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUploadChooserOpen(false)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-raised)]"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label="Close add document options"
+              >
+                <X size={18} strokeWidth={1.65} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadChooserOpen(false)
+                  setCameraOpen(true)
+                }}
+                className="rounded-2xl border p-4 text-left flex items-center gap-3.5 transition-colors hover:bg-[var(--bg-raised)]"
+                style={{
+                  borderColor: 'var(--accent)',
+                  backgroundColor: 'var(--bg-page)',
+                }}
+              >
+                <span
+                  className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--bg-navy)', color: '#38bdf8' }}
+                >
+                  <Camera size={21} strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">Scan with Camera</div>
+                  <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    Auto-crop, document sizes, B&amp;W / Enhance filters
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadChooserOpen(false)
+                  fileInputRef.current?.click()
+                }}
+                className="rounded-2xl border p-4 text-left flex items-center gap-3.5 transition-colors hover:bg-[var(--bg-raised)]"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-page)',
+                }}
+              >
+                <span
+                  className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-raised)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Upload size={21} strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">Upload Document File</div>
+                  <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    Pick JPG, PNG, WebP, or PDF from your device
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CameraScannerModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onFallbackUpload={() => fileInputRef.current?.click()}
+        onCaptureFile={(file) => {
+          void handleFilePicked(file)
+        }}
+      />
 
       {draftRecord && (
         <VerificationModal

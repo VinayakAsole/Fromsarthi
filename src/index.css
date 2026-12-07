@@ -255,6 +255,16 @@ h1, h2, h3, .font-display {
 .pet-eye-blink { transform-box: fill-box; transform-origin: center; animation: pet-blink 4s ease-in-out infinite; }
 .pet-fx-float { animation: pet-float-up 2s ease-out infinite; will-change: transform, opacity; }
 
+@keyframes scan-laser {
+  0%, 100% { transform: translate3d(0, 8%, 0); opacity: 0.45; }
+  50% { transform: translate3d(0, 92%, 0); opacity: 0.95; }
+}
+
+.scan-laser-line {
+  animation: scan-laser 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* ── Smooth scroll, reduced motion ── */
 
 html {

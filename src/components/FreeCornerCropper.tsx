@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Area } from 'react-easy-crop'
 
-interface NormBox {
+export interface NormBox {
   x: number
   y: number
   w: number
@@ -23,6 +23,9 @@ interface FreeCornerCropperProps {
   imageUrl: string
   onCropComplete: (areaPixels: Area) => void
   resetNonce?: number
+  presetBox?: NormBox
+  presetNonce?: number
+  imageFilter?: string
 }
 
 const MIN_NORM_SIZE = 0.06
@@ -46,10 +49,15 @@ export function FreeCornerCropper({
   imageUrl,
   onCropComplete,
   resetNonce = 0,
+  presetBox,
+  presetNonce = 0,
+  imageFilter,
 }: FreeCornerCropperProps) {
   const imgRef = useRef<HTMLImageElement>(null)
   const dragRef = useRef<DragState | null>(null)
-  const [box, setBox] = useState<NormBox>({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
+  const [box, setBox] = useState<NormBox>(
+    () => presetBox ?? { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }
+  )
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null)
 
   const emitArea = useCallback(
@@ -69,6 +77,15 @@ export function FreeCornerCropper({
     })
     return () => cancelAnimationFrame(id)
   }, [resetNonce, naturalSize, emitArea])
+
+  useEffect(() => {
+    if (!presetBox || presetNonce === 0) return
+    const id = requestAnimationFrame(() => {
+      setBox(presetBox)
+      emitArea(presetBox, naturalSize)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [presetBox, presetNonce, naturalSize, emitArea])
 
   const startDrag = (handle: DragHandle, e: React.PointerEvent<HTMLElement>) => {
     e.preventDefault()
@@ -155,6 +172,7 @@ export function FreeCornerCropper({
             emitArea(box, nat)
           }}
           className="block max-w-full max-h-[236px] sm:max-h-[316px] w-auto h-auto object-contain pointer-events-none"
+          style={imageFilter ? { filter: imageFilter } : undefined}
         />
 
         {/* Flexible interactive crop box */}

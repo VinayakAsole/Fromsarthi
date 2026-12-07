@@ -295,7 +295,7 @@ function getBaseSecurityHeaders() {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
-    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+    'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
   }
   if (isHttpsProduction()) {
     headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
