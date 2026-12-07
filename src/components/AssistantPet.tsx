@@ -508,7 +508,7 @@ export function AssistantPet({
               </span>
             )}
 
-            {/* Happy Dance Music Notes */}
+            {/* Happy Dance Music Notes & Heart */}
             {activeMood === 'happy' && !headbutting && (
               <>
                 <span
@@ -516,6 +516,12 @@ export function AssistantPet({
                   style={{ color: '#4ade80' }}
                 >
                   ♪
+                </span>
+                <span
+                  className="absolute -top-3 left-1/2 -translate-x-1/2 text-[11px] font-bold pet-fx-float pointer-events-none"
+                  style={{ color: '#fb7185', animationDelay: '0.35s' }}
+                >
+                  ♥
                 </span>
                 <span
                   className="absolute -top-3 right-0 text-xs font-bold pet-fx-float pointer-events-none"
@@ -712,8 +718,67 @@ export function AssistantPet({
                   strokeWidth="2.5"
                 />
 
-                {/* Face Screen */}
+                {/* Face Screen + Glossy Visor Highlight */}
                 <rect x="17" y="22" width="30" height="22" rx="9" fill={faceFill} />
+                <path
+                  d="M20 24 L29 24 L23 41 L18 41 Z"
+                  fill="#ffffff"
+                  opacity="0.08"
+                />
+
+                {/* Cute Interactive Arms & Gestures */}
+                <g
+                  className={`pet-arm-l ${
+                    activeMood === 'happy'
+                      ? 'pet-arm-cheer-l'
+                      : ''
+                  }`}
+                  style={{
+                    transform: isYawning
+                      ? 'rotate(48deg)'
+                      : isAngry
+                      ? 'rotate(18deg)'
+                      : undefined,
+                  }}
+                >
+                  <rect
+                    x="5"
+                    y="38"
+                    width="8"
+                    height="4.5"
+                    rx="2.25"
+                    fill={earFill}
+                  />
+                </g>
+                <g
+                  className={`pet-arm-r ${
+                    activeMood === 'happy'
+                      ? 'pet-arm-cheer-r'
+                      : activeMood === 'alert'
+                      ? 'pet-arm-scratch-r'
+                      : activeMood === 'idle'
+                      ? 'pet-arm-wave-r'
+                      : ''
+                  }`}
+                  style={{
+                    transform: isYawning
+                      ? 'rotate(-48deg)'
+                      : activeMood === 'thinking'
+                      ? 'rotate(-68deg)'
+                      : isAngry
+                      ? 'rotate(-18deg)'
+                      : undefined,
+                  }}
+                >
+                  <rect
+                    x="51"
+                    y="38"
+                    width="8"
+                    height="4.5"
+                    rx="2.25"
+                    fill={earFill}
+                  />
+                </g>
 
                 {/* Rosy / Angry Cheeks */}
                 {(activeMood === 'happy' || isAngry || isYawning) && (

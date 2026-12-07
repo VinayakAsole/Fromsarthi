@@ -469,11 +469,8 @@ export function queryVaultLocally(
     )
     if (!anyMatchesRequested) {
       const missingNames = requestedCategories.map((d) => d.label).join(' / ')
-      const availableList = docs
-        .map((d) => `${d.title} (${d.customCategory || CATEGORY_MAP[d.category]?.label || d.category})`)
-        .join(', ')
       return {
-        summary: `${missingNames} is not uploaded in your Vault yet. Currently saved in your Vault: ${availableList}. Upload ${missingNames} in Vault first to view its details or validity.`,
+        summary: `${missingNames} is not uploaded in your Vault yet.`,
         items: [],
         detailItems: [],
         source: 'local',

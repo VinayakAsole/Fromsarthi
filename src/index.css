@@ -255,6 +255,34 @@ h1, h2, h3, .font-display {
 .pet-eye-blink { transform-box: fill-box; transform-origin: center; animation: pet-blink 4s ease-in-out infinite; }
 .pet-fx-float { animation: pet-float-up 2s ease-out infinite; will-change: transform, opacity; }
 
+@keyframes pet-arm-wave {
+  0%, 72%, 100% { transform: rotate(0deg); }
+  78%, 90% { transform: rotate(-38deg); }
+  84%, 95% { transform: rotate(-14deg); }
+}
+
+@keyframes pet-arm-cheer-r {
+  0%, 100% { transform: rotate(-28deg); }
+  50% { transform: rotate(-56deg); }
+}
+
+@keyframes pet-arm-cheer-l {
+  0%, 100% { transform: rotate(28deg); }
+  50% { transform: rotate(56deg); }
+}
+
+@keyframes pet-arm-scratch {
+  0%, 100% { transform: rotate(-108deg); }
+  50% { transform: rotate(-126deg); }
+}
+
+.pet-arm-l { transform-box: fill-box; transform-origin: right center; }
+.pet-arm-r { transform-box: fill-box; transform-origin: left center; }
+.pet-arm-wave-r { animation: pet-arm-wave 5.2s ease-in-out infinite; }
+.pet-arm-cheer-r { animation: pet-arm-cheer-r 0.65s ease-in-out infinite; }
+.pet-arm-cheer-l { animation: pet-arm-cheer-l 0.65s ease-in-out infinite reverse; }
+.pet-arm-scratch-r { animation: pet-arm-scratch 0.8s ease-in-out infinite; }
+
 @keyframes scan-laser {
   0%, 100% { transform: translate3d(0, 8%, 0); opacity: 0.45; }
   50% { transform: translate3d(0, 92%, 0); opacity: 0.95; }
